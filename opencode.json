@@ -1,0 +1,55 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mode": {
+    "plan": {
+      "model": "deepseek/deepseek-v4-pro",
+      "reasoningEffort": "max"
+    },
+    "build": {
+      "model": "deepseek/deepseek-flash",
+      "reasoningEffort": "high"
+    }
+  },
+  "mcp": {
+    "cwm-roslyn-navigator": {
+      "type": "local",
+      "command": ["cwm-roslyn-navigator"]
+    },
+    "dotnet-source-mcp": {
+      "type": "local",
+      "command": ["dotnet-source-mcp"],
+      "environment": {
+        "GITHUB_TOKEN": "{env:GITHUB_TOKEN}"
+      }
+    }
+  },
+  "permission": {
+    "*": "deny",
+    "edit": {
+      "*": "allow"
+    },
+    "bash": {
+      "*": "ask",
+      "mkdir *": "allow",
+      "dotnet *": "allow",
+      "git *": "allow",
+      "gh *": "allow",
+      "npm *": "allow",
+      "rm *": "deny",
+      "rmdir *": "deny",
+      "sudo *": "deny",
+      "shutdown *": "deny",
+      "reboot *": "deny",
+      "dd *": "deny",
+      "mkfs*": "deny",
+      "chmod *": "deny",
+      "chown *": "deny",
+      "curl *": "ask",
+      "wget *": "ask",
+      "cd *": "ask"
+    },
+    "external_directory": {
+      "*": "deny"
+    }
+  }
+}

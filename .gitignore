@@ -1,0 +1,61 @@
+## Игнорирование временных файлов компиляции, логов и настроек окружения для .NET 10 / C#
+
+# 1. Артефакты сборки и компиляции
+[Dd]ebug/
+[Dd]ebugPublic/
+[Rr]elease/
+[Rr]eleases/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+[Aa][Rr][Mm]/
+[Aa][Rr][Mm]64/
+bld/
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+*.binlog
+
+# 2. Файлы конфигурации пользователя и секреты (Environment variables)
+.env
+.env.*
+*.user
+*.suo
+*.rsuser
+*.sln.docstates
+
+# 3. Кэш и временные папки сред разработки (Visual Studio, Rider, VS Code)
+.vs/
+.idea/
+.vscode/
+.fleet/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln.swp
+
+# 4. Пакеты NuGet и зависимости
+*.nupkg
+**/packages/*
+!**/packages/repositories.config
+project.lock.json
+project.fragment.lock.json
+
+# 5. Результаты тестирования и Code Coverage
+TestResult*
+*.tlog
+*.coverage
+*.coveragexml
+_Chutzpah*
+coverlet/
+
+# 6. Локальные публикации (Publish) и контейнеры
+*publish/
+.mesh/
+azuredbg/
+
+# 7. Файлы операционной системы
+.DS_Store
+Thumbs.db
+desktop.ini
