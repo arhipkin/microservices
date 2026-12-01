@@ -114,3 +114,20 @@ microservices/
 - `docs/adr/` — значимые архитектурные решения.
 
 ADR создавай для решений, влияющих на границы системы, безопасность, хранение данных, интеграции, эксплуатацию или долгосрочную поддержку.
+
+## Agent skills
+
+### Issue tracker
+
+Задачи и спецификации для трекера ведутся в GitHub Issues репозитория
+`arhipkin/microservices`. См. [правила трекера](docs/agents/issue-tracker.md).
+
+### Triage labels
+
+Используются пять стандартных triage-меток. См.
+[соответствие меток](docs/agents/triage-labels.md).
+
+### Domain docs
+
+Single-context: общий `GLOSSARY.md` и каталог `docs/adr/`. См.
+[правила работы с доменной документацией](docs/agents/domain.md).
