@@ -32,7 +32,7 @@ Discovery передаётся в Identity. Preflight обслуживается
 ## Проверки
 
 ```bash
-dotnet test src/Services/Gateway/Gateway.slnx
+dotnet test src/Services/Gateway/Gateway.sln
 ```
 
-Тесты поднимают Gateway и тестовый upstream на временных loopback-портах, проверяют публичные методы, отсутствие Admin API, CORS и запрет HTTP в production. Реальный OIDC-вход проверяется при локальной приёмке с Identity.
+Тесты поднимают Gateway и тестовый upstream на временных loopback-портах, проверяют публичные методы, отсутствие Admin API, CORS, запрет HTTP в production и успешное проксирование по HTTPS с проверкой сертификатов на обоих соединениях. Реальный OIDC-вход проверяется при локальной приёмке с Identity.

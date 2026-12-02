@@ -58,12 +58,12 @@ public sealed class GatewayFixture : IAsyncLifetime
         });
         await _identity.StartAsync();
 
-        _gateway = Program.BuildApp([
+        _gateway = Program.BuildApp(WebApplication.CreateBuilder([
             "--environment", "Development",
             "--urls", Loopback,
             "--Identity:Address", _identity.Urls.Single(),
             "--Logging:LogLevel:Default", "Warning",
-        ]);
+        ]));
         await _gateway.StartAsync();
         Client.BaseAddress = new Uri(_gateway.Urls.Single());
     }

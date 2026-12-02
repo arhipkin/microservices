@@ -11,13 +11,12 @@ internal static class Program
 
     private static async Task Main(string[] args)
     {
-        await using WebApplication app = BuildApp(args);
+        await using WebApplication app = BuildApp(WebApplication.CreateBuilder(args));
         await app.RunAsync();
     }
 
-    internal static WebApplication BuildApp(string[] args)
+    internal static WebApplication BuildApp(WebApplicationBuilder builder, Action<IReverseProxyBuilder>? configureProxy = null)
     {
-        var builder = WebApplication.CreateBuilder(args);
         bool requireHttps = !builder.Environment.IsDevelopment();
         Uri identityAddress = GetIdentityAddress(builder.Configuration, requireHttps);
 
@@ -26,7 +25,7 @@ internal static class Program
             .AllowAnyMethod()
             .AllowAnyHeader()));
 
-        builder.Services.AddReverseProxy()
+        IReverseProxyBuilder proxy = builder.Services.AddReverseProxy()
             .LoadFromMemory(
                 [
                     PublicRoute("register", "/identity/register", HttpMethods.Post),
@@ -56,6 +55,7 @@ internal static class Program
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowOrigin, ResponseCondition.Always);
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowCredentials, ResponseCondition.Always);
             });
+        configureProxy?.Invoke(proxy);
 
         WebApplication app = builder.Build();
 

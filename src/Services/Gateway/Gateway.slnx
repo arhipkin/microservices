@@ -1,4 +1,0 @@
-<Solution>
-  <Project Path="Gateway/Gateway.csproj" />
-  <Project Path="tests/Gateway.IntegrationTests/Gateway.IntegrationTests.csproj" />
-</Solution>
