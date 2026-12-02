@@ -212,6 +212,10 @@ generated_code = true
 [*_AssemblyInfo.cs]
 generated_code = true
 
+# EF Core scaffolds migration files with a UTF-8 BOM.
+[src/Services/Identity/Identity/Infrastructure/Migrations/**/*.cs]
+charset = utf-8-bom
+
 ################################################################################
 # Build, project, and XML files
 ################################################################################
