@@ -1,0 +1,261 @@
+# Shared coding conventions for the microservices monorepo.
+# Keep this file at the repository root so it applies to Services, BuildingBlocks,
+# tests, build files, and repository documentation.
+
+root = true
+
+################################################################################
+# Global defaults
+################################################################################
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+################################################################################
+# C# source files (.NET 10 / C# 14)
+################################################################################
+
+[*.cs]
+
+# Formatting: braces, new lines, and indentation.
+csharp_new_line_before_open_brace = all
+csharp_new_line_before_else = true
+csharp_new_line_before_catch = true
+csharp_new_line_before_finally = true
+csharp_new_line_before_members_in_object_initializers = true
+csharp_new_line_before_members_in_anonymous_types = true
+csharp_new_line_between_query_expression_clauses = true
+
+csharp_indent_block_contents = true
+csharp_indent_braces = false
+csharp_indent_case_contents = true
+csharp_indent_case_contents_when_block = true
+csharp_indent_switch_labels = true
+csharp_indent_labels = one_less_than_current
+
+# Organize using directives consistently.
+csharp_using_directive_placement = outside_namespace:warning
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+# Prefer language keywords for built-in types and avoid unnecessary this. qualifiers.
+dotnet_style_predefined_type_for_locals_parameters_members = true:suggestion
+dotnet_style_predefined_type_for_member_access = true:suggestion
+dotnet_style_qualification_for_field = false:suggestion
+dotnet_style_qualification_for_property = false:suggestion
+dotnet_style_qualification_for_method = false:suggestion
+dotnet_style_qualification_for_event = false:suggestion
+
+# Prefer explicit types in ambiguous cases; var is useful when the type is obvious.
+csharp_style_var_for_built_in_types = false:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_var_elsewhere = false:suggestion
+
+# Prefer clear, maintainable language constructs.
+csharp_prefer_braces = true:warning
+csharp_style_namespace_declarations = file_scoped:suggestion
+csharp_prefer_simple_default_expression = true:suggestion
+csharp_style_prefer_switch_expression = true:suggestion
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_pattern_matching_over_as_with_null_check = true:suggestion
+csharp_style_inlined_variable_declaration = true:suggestion
+csharp_style_throw_expression = true:suggestion
+csharp_style_conditional_delegate_call = true:suggestion
+
+# Collection and expression preferences.
+dotnet_style_object_initializer = true:suggestion
+dotnet_style_collection_initializer = true:suggestion
+dotnet_style_prefer_collection_expression = when_types_exactly_match:suggestion
+dotnet_style_explicit_tuple_names = true:suggestion
+dotnet_style_prefer_inferred_tuple_names = true:suggestion
+dotnet_style_prefer_inferred_anonymous_type_member_names = true:suggestion
+dotnet_style_coalesce_expression = true:suggestion
+dotnet_style_null_propagation = true:suggestion
+dotnet_style_prefer_is_null_check_over_reference_equality_method = true:suggestion
+dotnet_style_readonly_field = true:warning
+dotnet_style_prefer_auto_properties = true:suggestion
+dotnet_style_require_accessibility_modifiers = for_non_interface_members:suggestion
+
+# Prefer block bodies for methods and constructors where additional logic may evolve.
+csharp_style_expression_bodied_methods = false:suggestion
+csharp_style_expression_bodied_constructors = false:suggestion
+csharp_style_expression_bodied_operators = false:suggestion
+csharp_style_expression_bodied_local_functions = false:suggestion
+csharp_style_expression_bodied_properties = when_on_single_line:suggestion
+csharp_style_expression_bodied_indexers = when_on_single_line:suggestion
+csharp_style_expression_bodied_accessors = when_on_single_line:suggestion
+csharp_style_expression_bodied_lambdas = true:suggestion
+
+# Modifier and whitespace conventions.
+csharp_preferred_modifier_order = public, private, protected, internal, file, static, extern, new, virtual, abstract, sealed, override, readonly, unsafe, required, volatile, async:suggestion
+
+csharp_space_after_cast = false
+csharp_space_after_colon_in_inheritance_clause = true
+csharp_space_after_comma = true
+csharp_space_after_dot = false
+csharp_space_after_keywords_in_control_flow_statements = true
+csharp_space_after_semicolon_in_for_statement = true
+csharp_space_around_binary_operators = before_and_after
+csharp_space_around_declaration_statements = false
+csharp_space_before_colon_in_inheritance_clause = true
+csharp_space_before_comma = false
+csharp_space_before_dot = false
+csharp_space_before_open_square_brackets = false
+csharp_space_before_semicolon_in_for_statement = false
+csharp_space_between_empty_square_brackets = false
+csharp_space_between_method_call_empty_parameter_list_parentheses = false
+csharp_space_between_method_call_name_and_opening_parenthesis = false
+csharp_space_between_method_call_parameter_list_parentheses = false
+csharp_space_between_method_declaration_empty_parameter_list_parentheses = false
+csharp_space_between_method_declaration_name_and_open_parenthesis = false
+csharp_space_between_method_declaration_parameter_list_parentheses = false
+csharp_space_between_parentheses = false
+csharp_space_between_square_brackets = false
+
+# Naming conventions.
+# Types and namespaces: PascalCase.
+dotnet_naming_symbols.types_and_namespaces.applicable_kinds = namespace, class, struct, interface, enum, delegate
+dotnet_naming_symbols.types_and_namespaces.applicable_accessibilities = *
+dotnet_naming_style.pascal_case.capitalization = pascal_case
+dotnet_naming_rule.types_and_namespaces_must_be_pascal_case.symbols = types_and_namespaces
+dotnet_naming_rule.types_and_namespaces_must_be_pascal_case.style = pascal_case
+dotnet_naming_rule.types_and_namespaces_must_be_pascal_case.severity = warning
+
+# Interfaces: PascalCase with the I prefix.
+dotnet_naming_symbols.interfaces.applicable_kinds = interface
+dotnet_naming_symbols.interfaces.applicable_accessibilities = *
+dotnet_naming_style.interface_prefix.capitalization = pascal_case
+dotnet_naming_style.interface_prefix.required_prefix = I
+dotnet_naming_rule.interfaces_must_start_with_i.symbols = interfaces
+dotnet_naming_rule.interfaces_must_start_with_i.style = interface_prefix
+dotnet_naming_rule.interfaces_must_start_with_i.severity = warning
+
+# Members: PascalCase, including public fields and members with non-public access.
+dotnet_naming_symbols.members.applicable_kinds = property, method, event, field
+dotnet_naming_symbols.members.applicable_accessibilities = *
+dotnet_naming_rule.members_must_be_pascal_case.symbols = members
+dotnet_naming_rule.members_must_be_pascal_case.style = pascal_case
+dotnet_naming_rule.members_must_be_pascal_case.severity = warning
+
+# Private, internal, and private-protected fields: _camelCase.
+dotnet_naming_symbols.non_public_fields.applicable_kinds = field
+dotnet_naming_symbols.non_public_fields.applicable_accessibilities = private, internal, private_protected
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
+dotnet_naming_rule.non_public_fields_must_use_underscore_camel_case.symbols = non_public_fields
+dotnet_naming_rule.non_public_fields_must_use_underscore_camel_case.style = underscore_camel_case
+dotnet_naming_rule.non_public_fields_must_use_underscore_camel_case.severity = warning
+
+# Constants: PascalCase, including private constants. The intersection rule
+# avoids ambiguity between the private-field and constant-field conventions.
+dotnet_naming_symbols.constant_fields.applicable_kinds = field
+dotnet_naming_symbols.constant_fields.applicable_accessibilities = *
+dotnet_naming_symbols.constant_fields.required_modifiers = const
+dotnet_naming_rule.constant_fields_must_be_pascal_case.symbols = constant_fields
+dotnet_naming_rule.constant_fields_must_be_pascal_case.style = pascal_case
+dotnet_naming_rule.constant_fields_must_be_pascal_case.severity = warning
+
+dotnet_naming_symbols.non_public_constant_fields.applicable_kinds = field
+dotnet_naming_symbols.non_public_constant_fields.applicable_accessibilities = private, internal, private_protected
+dotnet_naming_symbols.non_public_constant_fields.required_modifiers = const
+dotnet_naming_rule.non_public_constant_fields_must_be_pascal_case.symbols = non_public_constant_fields
+dotnet_naming_rule.non_public_constant_fields_must_be_pascal_case.style = pascal_case
+dotnet_naming_rule.non_public_constant_fields_must_be_pascal_case.severity = warning
+
+# Parameters and local variables: camelCase.
+dotnet_naming_symbols.parameters.applicable_kinds = parameter
+dotnet_naming_symbols.parameters.applicable_accessibilities = *
+dotnet_naming_style.camel_case.capitalization = camel_case
+dotnet_naming_rule.parameters_must_be_camel_case.symbols = parameters
+dotnet_naming_rule.parameters_must_be_camel_case.style = camel_case
+dotnet_naming_rule.parameters_must_be_camel_case.severity = warning
+
+dotnet_naming_symbols.locals.applicable_kinds = local
+ndotnet_naming_symbols.locals.applicable_accessibilities = *
+dotnet_naming_rule.locals_must_be_camel_case.symbols = locals
+dotnet_naming_rule.locals_must_be_camel_case.style = camel_case
+dotnet_naming_rule.locals_must_be_camel_case.severity = warning
+
+# Generic type parameters: T, TKey, TResult, and similar names.
+dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
+dotnet_naming_symbols.type_parameters.applicable_accessibilities = *
+dotnet_naming_style.type_parameter_prefix.capitalization = pascal_case
+dotnet_naming_style.type_parameter_prefix.required_prefix = T
+dotnet_naming_rule.type_parameters_must_start_with_t.symbols = type_parameters
+dotnet_naming_rule.type_parameters_must_start_with_t.style = type_parameter_prefix
+dotnet_naming_rule.type_parameters_must_start_with_t.severity = warning
+
+# Enforce key style diagnostics consistently in IDEs and, when enabled, during builds.
+dotnet_diagnostic.IDE0005.severity = warning
+dotnet_diagnostic.IDE0011.severity = warning
+dotnet_diagnostic.IDE0055.severity = warning
+dotnet_diagnostic.IDE1006.severity = warning
+
+################################################################################
+# Generated code: keep analyzer diagnostics out of generated sources.
+################################################################################
+
+[*.g.cs]
+generated_code = true
+
+[*.generated.cs]
+generated_code = true
+
+[*.Designer.cs]
+generated_code = true
+
+[*_AssemblyInfo.cs]
+generated_code = true
+
+################################################################################
+# Build, project, and XML files
+################################################################################
+
+[*.{csproj,props,targets,proj,projitems,shproj,xml,config,nuspec,resx,runsettings,manifest}]
+charset = utf-8
+indent_size = 2
+
+[*.{slnx,globalconfig}]
+charset = utf-8
+indent_size = 2
+
+[*.sln]
+charset = utf-8
+indent_size = 4
+
+################################################################################
+# Structured configuration and data files
+################################################################################
+
+[*.{json,jsonc,yaml,yml,toml,editorconfig}]
+charset = utf-8
+indent_size = 2
+
+################################################################################
+# Documentation
+################################################################################
+
+[*.md]
+charset = utf-8
+indent_size = 2
+trim_trailing_whitespace = true
+
+################################################################################
+# Scripts and build automation
+################################################################################
+
+[*.{sh,ps1}]
+charset = utf-8
+indent_size = 2
+end_of_line = lf
+
+[Makefile]
+indent_style = tab
+
+[*.{bat,cmd}]
+end_of_line = crlf
