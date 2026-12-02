@@ -176,7 +176,7 @@ dotnet_naming_rule.parameters_must_be_camel_case.style = camel_case
 dotnet_naming_rule.parameters_must_be_camel_case.severity = warning
 
 dotnet_naming_symbols.locals.applicable_kinds = local
-ndotnet_naming_symbols.locals.applicable_accessibilities = *
+dotnet_naming_symbols.locals.applicable_accessibilities = *
 dotnet_naming_rule.locals_must_be_camel_case.symbols = locals
 dotnet_naming_rule.locals_must_be_camel_case.style = camel_case
 dotnet_naming_rule.locals_must_be_camel_case.severity = warning
