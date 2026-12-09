@@ -1,7 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
-namespace Identity.Infrastructure;
+namespace Identity.Infrastructure.Persistence;
 
 internal sealed class DatabaseReadiness(IdentityDatabase database) : IHealthCheck
 {

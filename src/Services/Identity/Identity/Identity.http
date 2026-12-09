@@ -1,0 +1,37 @@
+@identityUrl = http://localhost:5081
+
+### Register a new account
+POST {{identityUrl}}/identity/register
+Content-Type: application/json
+
+{
+  "email": "reader@example.org",
+  "password": "LocalTest1!"
+}
+
+### Register with invalid input
+POST {{identityUrl}}/identity/register
+Content-Type: application/json
+
+{
+  "email": "not-an-email",
+  "password": "short"
+}
+
+### Register an already used email
+POST {{identityUrl}}/identity/register
+Content-Type: application/json
+
+{
+  "email": "reader@example.org",
+  "password": "AnotherTest2!"
+}
+
+### Liveness
+GET {{identityUrl}}/health/live
+
+### Readiness
+GET {{identityUrl}}/health/ready
+
+### OpenAPI document (Development only)
+GET {{identityUrl}}/openapi/v1.json

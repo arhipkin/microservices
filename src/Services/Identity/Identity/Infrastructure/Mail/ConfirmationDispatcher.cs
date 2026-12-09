@@ -1,6 +1,7 @@
+using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
-namespace Identity.Infrastructure;
+namespace Identity.Infrastructure.Mail;
 
 internal sealed class ConfirmationDispatcher(
     IServiceScopeFactory scopes,
@@ -21,9 +22,10 @@ internal sealed class ConfirmationDispatcher(
             {
                 break;
             }
-            catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))
+            catch (Exception exception)
             {
-                logger.LogWarning("Could not process the confirmation Outbox because the Identity database was unavailable.");
+                // A hosted service must not stop the host because one dispatch cycle failed.
+                logger.LogError(exception, "Confirmation Outbox dispatch cycle failed; will retry.");
             }
         }
     }
@@ -51,10 +53,15 @@ internal sealed class ConfirmationDispatcher(
                 await mailbox.DeliverAsync(mail, ct);
                 request.DeliveredAtUtc = clock.GetUtcNow().UtcDateTime;
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception exception)
             {
                 request.NextAttemptAtUtc = clock.GetUtcNow().UtcDateTime.AddSeconds(5);
-                logger.LogWarning("Test mailbox could not accept confirmation message {MessageId}; will retry.", request.MessageId);
+                logger.LogWarning(exception,
+                    "Test mailbox could not accept confirmation message {MessageId}; will retry.", request.MessageId);
             }
         }
 

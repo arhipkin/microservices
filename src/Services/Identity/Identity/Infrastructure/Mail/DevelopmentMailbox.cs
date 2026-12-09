@@ -1,13 +1,6 @@
 using System.Text.Json;
 
-namespace Identity.Infrastructure;
-
-internal sealed record ConfirmationMail(Guid MessageId, string RecipientEmail, string ConfirmationUrl, DateTime ExpiresAtUtc);
-
-internal interface IConfirmationMailbox
-{
-    Task DeliverAsync(ConfirmationMail mail, CancellationToken ct);
-}
+namespace Identity.Infrastructure.Mail;
 
 internal sealed class DevelopmentMailbox(string directory) : IConfirmationMailbox
 {

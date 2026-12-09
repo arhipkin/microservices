@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using Identity.Application;
+using Identity.Application.Registration;
 
-namespace Identity.Api;
+namespace Identity.Api.Middleware;
 
 internal sealed class RequestCorrelationMiddleware(RequestDelegate next, ILogger<RequestCorrelationMiddleware> logger)
 {

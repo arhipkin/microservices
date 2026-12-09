@@ -1,4 +1,4 @@
-namespace Identity.Infrastructure;
+namespace Identity.Infrastructure.Persistence;
 
 internal sealed class ConfirmationRequest
 {

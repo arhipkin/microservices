@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace Identity.Infrastructure;
+namespace Identity.Infrastructure.Persistence;
 
 internal static class DatabaseFailures
 {

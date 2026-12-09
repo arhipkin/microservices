@@ -1,15 +1,13 @@
 using System.Text;
-using Identity.Application;
+using Identity.Application.Registration;
+using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
-namespace Identity.Infrastructure;
-
-internal sealed record ConfirmationSettings(Uri GatewayOrigin, TimeSpan Lifetime);
+namespace Identity.Infrastructure.Registration;
 
 internal sealed class RegistrationStore(
     IdentityDatabase database,
@@ -23,7 +21,7 @@ internal sealed class RegistrationStore(
     {
         try
         {
-            ct.ThrowIfCancellationRequested();
+            await using var transaction = await database.Database.BeginTransactionAsync(ct);
             var account = new IdentityUser { UserName = email, Email = email };
             IdentityResult creation = await users.CreateAsync(account, password);
             if (!creation.Succeeded)
@@ -56,8 +54,9 @@ internal sealed class RegistrationStore(
                 NextAttemptAtUtc = issuedAtUtc,
             });
 
-            // The Identity store only tracks the new account. EF commits it and the Outbox row together.
+            // The account is saved by UserManager inside this transaction; the Outbox row commits with it.
             await database.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
             return RegistrationResult.Created;
         }
         catch (DbUpdateException exception) when (IsDuplicateLogin(exception.InnerException))
@@ -75,33 +74,12 @@ internal sealed class RegistrationStore(
     {
         return exception switch
         {
-            PostgresException { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "EmailIndex" or "UserNameIndex" } => true,
-            SqliteException { SqliteExtendedErrorCode: 2067 } sqlite =>
-                sqlite.Message.Contains("UNIQUE constraint failed: AspNetUsers.NormalizedEmail'", StringComparison.Ordinal)
-                || sqlite.Message.Contains("UNIQUE constraint failed: AspNetUsers.NormalizedUserName'", StringComparison.Ordinal),
+            PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
+                when postgres.ConstraintName is "EmailIndex" or "UserNameIndex" => true,
+            SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
+                when sqlite.Message.Contains("AspNetUsers.NormalizedEmail", StringComparison.Ordinal)
+                    || sqlite.Message.Contains("AspNetUsers.NormalizedUserName", StringComparison.Ordinal) => true,
             _ => false,
         };
-    }
-}
-
-internal sealed class RegistrationUserStore(IdentityDatabase database, IHttpContextAccessor httpContext)
-    : UserStore<IdentityUser>(database)
-{
-    public override Task<IdentityResult> CreateAsync(IdentityUser user, CancellationToken cancellationToken = default)
-    {
-        // Stage creation only; account and Outbox must commit together.
-        (httpContext.HttpContext?.RequestAborted ?? cancellationToken).ThrowIfCancellationRequested();
-        database.Users.Add(user);
-        return Task.FromResult(IdentityResult.Success);
-    }
-
-    public override Task<IdentityUser?> FindByNameAsync(string normalizedUserName, CancellationToken cancellationToken = default)
-    {
-        return base.FindByNameAsync(normalizedUserName, httpContext.HttpContext?.RequestAborted ?? cancellationToken);
-    }
-
-    public override Task<IdentityUser?> FindByEmailAsync(string normalizedEmail, CancellationToken cancellationToken = default)
-    {
-        return base.FindByEmailAsync(normalizedEmail, httpContext.HttpContext?.RequestAborted ?? cancellationToken);
     }
 }

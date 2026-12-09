@@ -1,4 +1,5 @@
-using Identity.Infrastructure;
+using Identity.Infrastructure.Mail;
+using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.TestHost;

@@ -1,13 +1,18 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
-using Identity.Api;
-using Identity.Application;
-using Identity.Infrastructure;
+using Identity.Api.Middleware;
+using Identity.Api.Problems;
+using Identity.Application.Registration;
+using Identity.Infrastructure.Configuration;
+using Identity.Infrastructure.Mail;
+using Identity.Infrastructure.Persistence;
+using Identity.Infrastructure.Registration;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Identity;
 
@@ -24,15 +29,12 @@ internal static class Program
         IServiceCollection services = builder.Services;
         IConfiguration config = builder.Configuration;
         bool development = builder.Environment.IsDevelopment();
-        ConfirmationSettings confirmation = ReadConfirmationSettings(config, development);
 
         builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
-        services.AddSingleton(confirmation);
-        services.AddSingleton(new RegistrationPolicy(config.GetValue<bool>("Registration:Enabled")));
+        ConfigureOptions(services, development);
         services.AddSingleton(TimeProvider.System);
-        services.AddHttpContextAccessor();
         services.AddScoped<IRegistrationStore, RegistrationStore>();
-        services.AddScoped(sp => new RegisterAccount(sp.GetRequiredService<RegistrationPolicy>(), sp.GetRequiredService<IRegistrationStore>()));
+        services.AddScoped<RegisterAccount>();
 
         ConfigureDatabase(services, config, development);
         IDataProtectionBuilder protection = services.AddDataProtection();
@@ -46,60 +48,91 @@ internal static class Program
             options.User.RequireUniqueEmail = true;
             options.User.AllowedUserNameCharacters = string.Empty; // The login is an email, validated by the registration use case.
             options.SignIn.RequireConfirmedEmail = true;
-        }).AddUserStore<RegistrationUserStore>().AddDefaultTokenProviders();
-        services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = confirmation.Lifetime);
+        }).AddRoles<IdentityRole>().AddEntityFrameworkStores<IdentityDatabase>().AddDefaultTokenProviders();
+        services.AddOptions<DataProtectionTokenProviderOptions>()
+            .Configure<IOptions<ConfirmationOptions>>((tokenOptions, confirmationOptions) =>
+                tokenOptions.TokenLifespan = confirmationOptions.Value.Lifetime);
 
         if (development)
         {
-            string directory = config["DevelopmentMailbox:Directory"] ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "microservices", "identity-mailbox");
-            services.TryAddSingleton<IConfirmationMailbox>(new DevelopmentMailbox(Path.GetFullPath(directory)));
+            services.TryAddSingleton<IConfirmationMailbox>(sp =>
+            {
+                string? configured = sp.GetRequiredService<IOptions<DevelopmentMailboxOptions>>().Value.Directory;
+                string directory = string.IsNullOrWhiteSpace(configured)
+                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "microservices", "identity-mailbox")
+                    : configured;
+                return new DevelopmentMailbox(Path.GetFullPath(directory));
+            });
             services.AddHostedService<ConfirmationDispatcher>();
+            services.AddOpenApi();
         }
 
         services.AddControllers().ConfigureApiBehaviorOptions(options =>
         {
             options.SuppressMapClientErrors = true;
             options.InvalidModelStateResponseFactory = _ =>
-                RegistrationProblems.Result(400, "invalid_input", "Некорректное тело запроса.");
+                ApiProblem.Result(400, "invalid_input", "Некорректное тело запроса.");
         });
+        services.AddExceptionHandler<ApiExceptionHandler>();
+        services.AddProblemDetails();
         services.AddHealthChecks().AddCheck<DatabaseReadiness>("identity-database", tags: ["ready"]);
 
         WebApplication app = builder.Build();
         app.UseMiddleware<RequestCorrelationMiddleware>();
-        app.UseExceptionHandler(new ExceptionHandlerOptions
+        app.UseExceptionHandler();
+        app.UseStatusCodePages(async context =>
         {
-            ExceptionHandler = RegistrationProblems.WriteFrameworkErrorAsync,
-            StatusCodeSelector = error => error is BadHttpRequestException badRequest ? badRequest.StatusCode : 500,
+            HttpContext http = context.HttpContext;
+            if (http.Request.Path.StartsWithSegments("/identity"))
+            {
+                bool clientError = http.Response.StatusCode is >= 400 and < 500;
+                await ApiProblem.WriteAsync(http,
+                    clientError ? "invalid_input" : "internal_error",
+                    clientError ? "Некорректный запрос." : "Не удалось обработать запрос.",
+                    http.RequestAborted);
+            }
         });
-        app.UseStatusCodePages(context => RegistrationProblems.WriteFrameworkErrorAsync(context.HttpContext));
         app.MapControllers();
+        if (development)
+        {
+            app.MapOpenApi();
+        }
+
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
         app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = check => check.Tags.Contains("ready") });
         return app;
     }
 
-    private static ConfirmationSettings ReadConfirmationSettings(IConfiguration config, bool development)
+    private static void ConfigureOptions(IServiceCollection services, bool development)
     {
-        if (!Uri.TryCreate(config["Confirmation:GatewayOrigin"], UriKind.Absolute, out Uri? origin)
-            || (origin.Scheme != Uri.UriSchemeHttps && !(development && origin.Scheme == Uri.UriSchemeHttp))
-            || origin.PathAndQuery != "/" || origin.Fragment.Length != 0 || origin.UserInfo.Length != 0)
+        services.AddOptions<RegistrationOptions>()
+            .BindConfiguration(RegistrationOptions.SectionName)
+            .ValidateOnStart();
+        services.AddOptions<ConfirmationOptions>()
+            .BindConfiguration(ConfirmationOptions.SectionName)
+            .Validate(options => ConfirmationOptions.IsGatewayOrigin(options.GatewayOrigin, development),
+                "Confirmation:GatewayOrigin must be an absolute Gateway origin (HTTPS outside Development).")
+            .Validate(options => options.Lifetime > TimeSpan.Zero, "Confirmation:Lifetime must be positive.")
+            .ValidateOnStart();
+        services.AddOptions<DevelopmentMailboxOptions>()
+            .BindConfiguration(DevelopmentMailboxOptions.SectionName)
+            .ValidateOnStart();
+        services.AddSingleton(sp => new RegistrationPolicy(
+            sp.GetRequiredService<IOptions<RegistrationOptions>>().Value.Enabled));
+        services.AddSingleton(sp =>
         {
-            throw new InvalidOperationException("Confirmation:GatewayOrigin must be an absolute Gateway origin (HTTPS outside Development).");
-        }
-
-        TimeSpan lifetime = config.GetValue("Confirmation:Lifetime", TimeSpan.FromHours(24));
-        if (lifetime <= TimeSpan.Zero)
-        {
-            throw new InvalidOperationException("Confirmation:Lifetime must be positive.");
-        }
-
-        return new ConfirmationSettings(origin, lifetime);
+            ConfirmationOptions options = sp.GetRequiredService<IOptions<ConfirmationOptions>>().Value;
+            string origin = options.GatewayOrigin
+                ?? throw new InvalidOperationException("Confirmation:GatewayOrigin is required.");
+            return new ConfirmationSettings(new Uri(origin), options.Lifetime);
+        });
     }
 
     private static void ConfigureDatabase(IServiceCollection services, IConfiguration config, bool development)
     {
-        string provider = config["Database:Provider"] ?? (development ? "Sqlite" : "PostgreSql");
+        DatabaseOptions database = config.GetSection(DatabaseOptions.SectionName).Get<DatabaseOptions>() ?? new();
+        string provider = database.Provider ?? (development ? "Sqlite" : "PostgreSql");
         string connection = config.GetConnectionString(provider) is { Length: > 0 } value
             ? value
             : throw new InvalidOperationException($"ConnectionStrings:{provider} is required.");
@@ -118,13 +151,11 @@ internal static class Program
 
     private static void ConfigureProductionKeys(IDataProtectionBuilder protection, IConfiguration config)
     {
-        string deployment = config["DataProtection:ApplicationName"] is { Length: > 0 } name
-            ? name
-            : throw new InvalidOperationException("DataProtection:ApplicationName is required outside Development.");
-        string path = config["DataProtection:CertificatePath"] is { Length: > 0 } certificatePath
-            ? certificatePath
-            : throw new InvalidOperationException("DataProtection:CertificatePath is required outside Development.");
-        using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, config["DataProtection:CertificatePassword"],
+        KeyRingOptions options = config.GetSection(KeyRingOptions.SectionName).Get<KeyRingOptions>()
+            ?? new KeyRingOptions();
+        string deployment = Require(options.ApplicationName, "DataProtection:ApplicationName");
+        string path = Require(options.CertificatePath, "DataProtection:CertificatePath");
+        using var certificate = X509CertificateLoader.LoadPkcs12FromFile(path, options.CertificatePassword,
             X509KeyStorageFlags.EphemeralKeySet);
         using RSA? privateKey = certificate.GetRSAPrivateKey();
         if (privateKey is null)
@@ -136,5 +167,12 @@ internal static class Program
         protection.SetApplicationName(deployment)
             .PersistKeysToDbContext<IdentityDatabase>()
             .ProtectKeysWithCertificate(new X509Certificate2(certificate));
+    }
+
+    private static string Require(string? value, string key)
+    {
+        return string.IsNullOrWhiteSpace(value)
+            ? throw new InvalidOperationException($"{key} is required outside Development.")
+            : value;
     }
 }

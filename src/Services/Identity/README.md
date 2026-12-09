@@ -24,9 +24,11 @@ curl -i http://localhost:5080/identity/register \
   --data '{"email":"reader@example.org","password":"LocalTest1!"}'
 ```
 
+В `Development` документ OpenAPI доступен по `/openapi/v1.json`; запросы для ручной проверки собраны в [Identity.http](Identity/Identity.http).
+
 Через несколько секунд откройте файл `<messageId>.json` в `<LocalApplicationData>/microservices/identity-mailbox` (`~/.local/share/microservices/identity-mailbox` по умолчанию в Linux). Путь можно переопределить через `DevelopmentMailbox__Directory`. В файле находятся `messageId`, `recipientEmail`, `confirmationUrl` и `expiresAtUtc`. Ссылка строится из `Confirmation__GatewayOrigin` (по умолчанию `http://localhost:5080`), действует 24 часа (`Confirmation__Lifetime`) и содержит штатный токен ASP.NET Core Identity. Обработка перехода по ссылке добавляется отдельно.
 
-Чтобы выключить операцию, задайте `Registration__Enabled=false` и перезапустите Identity. Вне `Development` регистрация по умолчанию выключена, тестовый ящик отсутствует. Внутренние проверки: `/health/live` и `/health/ready` на адресе Identity.
+Чтобы выключить операцию, задайте `Registration__Enabled=false` и перезапустите Identity. Вне `Development` регистрация по умолчанию выключена, тестовый ящик отсутствует. Внутренние проверки: `/health/live` и `/health/ready` на адресе Identity. Конфигурация валидируется на старте: `Confirmation__GatewayOrigin` должен быть абсолютным origin, `Confirmation__Lifetime` — положительным.
 
 ## Миграции и PostgreSQL
 

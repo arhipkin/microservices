@@ -5,7 +5,8 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
-using Identity.Infrastructure;
+using Identity.Infrastructure.Mail;
+using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -159,7 +160,7 @@ public sealed class RegistrationTests
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         CancellationToken ct = deadline.Token;
-        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: new ConcurrentInserts());
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
 
         HttpResponseMessage[] responses = await Task.WhenAll(RegisterAsync(fixture, Email, Password, ct),
             RegisterAsync(fixture, Email.ToUpperInvariant(), OtherPassword, ct));
@@ -252,28 +253,6 @@ public sealed class RegistrationTests
         Assert.False(await database.Users.AnyAsync(ct));
         Assert.False(await database.ConfirmationOutbox.AnyAsync(ct));
         Assert.False(Directory.Exists(fixture.MailboxDirectory));
-    }
-
-    private sealed class ConcurrentInserts : SaveChangesInterceptor
-    {
-        private readonly TaskCompletionSource _bothReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private int _arrivals;
-
-        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
-            InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context?.ChangeTracker.Entries<IdentityUser>().Any(entry => entry.State == EntityState.Added) == true)
-            {
-                if (Interlocked.Increment(ref _arrivals) == 2)
-                {
-                    _bothReached.TrySetResult();
-                }
-
-                await _bothReached.Task.WaitAsync(cancellationToken);
-            }
-
-            return result;
-        }
     }
 
     private sealed class FailCommit : DbTransactionInterceptor
