@@ -54,6 +54,7 @@ public sealed class GatewayFixture : IAsyncLifetime
                 pathAndQuery = $"{context.Request.Path}{context.Request.QueryString}",
                 forwardedHost = context.Request.Headers["X-Forwarded-Host"].ToString(),
                 forwardedProto = context.Request.Headers["X-Forwarded-Proto"].ToString(),
+                correlationId = context.Request.Headers["X-Correlation-ID"].ToString(),
             }, context.RequestAborted);
         });
         await _identity.StartAsync();

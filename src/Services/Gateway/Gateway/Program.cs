@@ -1,3 +1,4 @@
+using Gateway.Middleware;
 using Microsoft.Net.Http.Headers;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
@@ -18,6 +19,7 @@ internal static class Program
     internal static WebApplication BuildApp(WebApplicationBuilder builder, Action<IReverseProxyBuilder>? configureProxy = null)
     {
         bool requireHttps = !builder.Environment.IsDevelopment();
+        builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
         Uri identityAddress = GetIdentityAddress(builder.Configuration, requireHttps);
 
         builder.Services.AddCors(options => options.AddPolicy(PublicCors, policy => policy
@@ -58,6 +60,8 @@ internal static class Program
         configureProxy?.Invoke(proxy);
 
         WebApplication app = builder.Build();
+
+        app.UseMiddleware<CorrelationIdMiddleware>();
 
         if (requireHttps)
         {

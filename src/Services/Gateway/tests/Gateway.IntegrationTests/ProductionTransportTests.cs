@@ -39,6 +39,8 @@ public sealed class ProductionTransportTests
         using HttpResponseMessage response = await client.SendAsync(request);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        string correlationId = Assert.Single(response.Headers.GetValues("X-Correlation-ID"));
+        Assert.True(Guid.TryParseExact(correlationId, "D", out _));
     }
 
     [Fact]
