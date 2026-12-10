@@ -11,6 +11,7 @@ namespace Identity.Infrastructure.Authentication;
 internal sealed class AuthenticationStore(
     IdentityDatabase database,
     UserManager<IdentityUser> users,
+    SignInManager<IdentityUser> signIn,
     IOptions<OidcOptions> oidc,
     TimeProvider clock,
     ILogger<AuthenticationStore> logger) : IAuthenticationStore
@@ -33,26 +34,19 @@ internal sealed class AuthenticationStore(
                 return new PasswordSignInResult(PasswordSignInStatus.Rejected);
             }
 
-            bool passwordValid = await users.CheckPasswordAsync(account, password);
-            if (!passwordValid || !account.EmailConfirmed)
+            AccountState? state = await database.AccountStates.FindAsync([account.Id], ct);
+            if (state?.IsBlocked == true ||
+                !(await signIn.CheckPasswordSignInAsync(account, password, lockoutOnFailure: true)).Succeeded)
             {
                 AddAudit(Failed, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
                 await database.SaveChangesAsync(ct);
                 return new PasswordSignInResult(PasswordSignInStatus.Rejected);
             }
 
-            AccountState? state = await database.AccountStates.FindAsync([account.Id], ct);
             if (state is null)
             {
                 state = new AccountState { UserId = account.Id, RevocationVersion = Guid.NewGuid() };
                 database.AccountStates.Add(state);
-            }
-
-            if (state.IsBlocked)
-            {
-                AddAudit(Failed, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
-                await database.SaveChangesAsync(ct);
-                return new PasswordSignInResult(PasswordSignInStatus.Rejected);
             }
 
             var session = new IdentitySession
@@ -91,7 +85,7 @@ internal sealed class AuthenticationStore(
                 || session.ExpiresAtUtc <= nowUtc
                 || session.RevocationVersion != expectedRevocationVersion)
             {
-                return SessionValidationResult.Revoked;
+                return new(SessionValidationStatus.Revoked);
             }
 
             AccountState? state = await database.AccountStates
@@ -99,15 +93,15 @@ internal sealed class AuthenticationStore(
                 .SingleOrDefaultAsync(item => item.UserId == session.UserId, ct);
             if (state is null || state.IsBlocked || state.RevocationVersion != session.RevocationVersion)
             {
-                return SessionValidationResult.Revoked;
+                return new(SessionValidationStatus.Revoked);
             }
 
-            return SessionValidationResult.Active;
+            return new(SessionValidationStatus.Active, new DateTimeOffset(session.ExpiresAtUtc, TimeSpan.Zero));
         }
         catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))
         {
             logger.LogWarning("Identity database was unavailable during session validation.");
-            return SessionValidationResult.Unavailable;
+            return new(SessionValidationStatus.Unavailable);
         }
     }
 

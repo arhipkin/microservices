@@ -21,7 +21,7 @@ internal sealed class SessionCookieEvents(IAuthenticationStore store) : CookieAu
 
         SessionValidationResult result = await store.ValidateSessionAsync(
             parsedSession, parsedVersion, context.HttpContext.RequestAborted);
-        if (result is not SessionValidationResult.Active)
+        if (result.Status is not SessionValidationStatus.Active)
         {
             await RejectAsync(context);
         }

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using OpenIddict.Abstractions;
 using Xunit;
 
 namespace Identity.IntegrationTests;
@@ -42,6 +43,7 @@ public sealed class OidcLoginTests
         string jwks = root.GetProperty("jwks_uri").GetString() ?? string.Empty;
         Assert.StartsWith("https://gateway.example/", jwks, StringComparison.Ordinal);
         Assert.Contains("jwks", jwks, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("S256", Assert.Single(root.GetProperty("code_challenge_methods_supported").EnumerateArray()).GetString());
     }
 
     [Fact]
@@ -83,11 +85,119 @@ public sealed class OidcLoginTests
         {
             ["Email"] = Email,
             ["Password"] = Password,
-            ["ReturnUrl"] = returnUrl,
+            ["Flow"] = returnUrl,
         });
         using HttpResponseMessage response = await SendAsync(fixture, jar, HttpMethod.Post, LoginPath, content, ct);
         Assert.NotEqual(HttpStatusCode.Found, response.StatusCode);
         Assert.Equal(0, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task Login_AntiforgeryTokenCannotBeUsedWithAnotherAuthorizationFlow()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+
+        async Task<(string Token, string Flow)> OpenFormAsync(string state)
+        {
+            using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+                AuthorizePathOf(state, "nonce", Challenge(verifier)), ct: ct);
+            using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+            return await ReadLoginFormAsync(form, ct);
+        }
+
+        (string firstToken, _) = await OpenFormAsync("first");
+        (_, string secondFlow) = await OpenFormAsync("second");
+        using var response = await SubmitLoginAsync(fixture, jar, firstToken, secondFlow, Password, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(0, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task Authorize_UnconfiguredClientWithPersistedRegistration_IsRejected()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        var clients = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
+        const string removedClient = "previously-configured";
+        await clients.CreateAsync(new OpenIddictApplicationDescriptor
+        {
+            ClientId = removedClient,
+            ClientType = OpenIddictConstants.ClientTypes.Public,
+            RedirectUris = { new Uri(IdentityFixture.TestRedirectUri) },
+            Permissions =
+            {
+                OpenIddictConstants.Permissions.Endpoints.Authorization,
+                OpenIddictConstants.Permissions.Endpoints.Token,
+                OpenIddictConstants.Permissions.GrantTypes.AuthorizationCode,
+                OpenIddictConstants.Permissions.ResponseTypes.Code,
+            },
+        }, ct);
+
+        using var response = await fixture.Client.GetAsync(
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier()), client: removedClient), ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Theory]
+    [InlineData("plain")]
+    [InlineData(null)]
+    public async Task Authorize_RequiresExplicitS256(string? method)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        string path = AuthorizePathOf("state", "nonce", Challenge(CreateVerifier()), challengeMethod: method);
+
+        using var response = await fixture.Client.GetAsync(path, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task Login_AccountLockoutRejectsCorrectPasswordWithSameMessage()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, failedLoginLimit: 2);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier())), ct: ct);
+        using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+        (string token, string flow) = await ReadLoginFormAsync(form, ct);
+
+        foreach (string password in new[] { OtherPassword, OtherPassword, Password })
+        {
+            using var response = await SubmitLoginAsync(fixture, jar, token, flow, password, ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Contains(RejectedMessage, await response.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task AuthorizationCodeFlow_LimitsAccessTokenLifetimeToSessionExpiry()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, sessionLifetime: TimeSpan.FromMinutes(2));
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        Assert.InRange(tokens.ExpiresIn, 1, 120);
     }
 
     [Fact]
@@ -265,6 +375,7 @@ public sealed class OidcLoginTests
         using HttpResponseMessage challengeResponse = await SendAsync(fixture, jar, HttpMethod.Get, authorize, ct: ct);
         Assert.Equal(HttpStatusCode.Found, challengeResponse.StatusCode);
         string loginLocation = LocationPath(challengeResponse);
+        Assert.False(challengeResponse.Headers.Location!.IsAbsoluteUri);
         Assert.StartsWith(LoginPath, loginLocation, StringComparison.Ordinal);
 
         using HttpResponseMessage loginPage = await SendAsync(fixture, jar, HttpMethod.Get, loginLocation, ct: ct);
@@ -325,7 +436,7 @@ public sealed class OidcLoginTests
             ["__RequestVerificationToken"] = token,
             ["Email"] = Email,
             ["Password"] = password,
-            ["ReturnUrl"] = returnUrl,
+            ["Flow"] = returnUrl,
         });
         return await SendAsync(fixture, jar, HttpMethod.Post, LoginPath, content, ct);
     }
@@ -347,7 +458,7 @@ public sealed class OidcLoginTests
     {
         string html = await response.Content.ReadAsStringAsync(ct);
         string token = MatchHiddenInput(html, "__RequestVerificationToken");
-        string returnUrl = WebUtility.HtmlDecode(MatchHiddenInput(html, "ReturnUrl"));
+        string returnUrl = WebUtility.HtmlDecode(MatchHiddenInput(html, "Flow"));
         return (token, returnUrl);
     }
 
@@ -405,7 +516,7 @@ public sealed class OidcLoginTests
     }
 
     private static string AuthorizePathOf(string state, string nonce, string challenge,
-        string? client = null, string? redirect = null)
+        string? client = null, string? redirect = null, string? challengeMethod = "S256")
     {
         return QueryHelpers.AddQueryString(AuthorizePath, new Dictionary<string, string?>
         {
@@ -416,7 +527,7 @@ public sealed class OidcLoginTests
             ["state"] = state,
             ["nonce"] = nonce,
             ["code_challenge"] = challenge,
-            ["code_challenge_method"] = "S256",
+            ["code_challenge_method"] = challengeMethod,
         });
     }
 

@@ -28,13 +28,13 @@ internal sealed class IdentityFixture : IAsyncDisposable
         IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
         TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
-        TimeSpan? authorizationCodeLifetime = null)
+        TimeSpan? authorizationCodeLifetime = null, TimeSpan? sessionLifetime = null, int? failedLoginLimit = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
-                initializeDatabase, authorizationCodeLifetime, ct);
+                initializeDatabase, authorizationCodeLifetime, sessionLifetime, failedLoginLimit, ct);
             return fixture;
         }
         catch
@@ -78,7 +78,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
     private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable,
         TimeSpan? confirmationLifetime, TimeSpan? resendPause,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
-        TimeSpan? authorizationCodeLifetime, CancellationToken ct)
+        TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, int? failedLoginLimit, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -112,6 +112,16 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (authorizationCodeLifetime is { } codeLifetime)
         {
             configuration["Oidc:AuthorizationCodeLifetime"] = codeLifetime.ToString();
+        }
+
+        if (sessionLifetime is { } session)
+        {
+            configuration["Oidc:SessionLifetime"] = session.ToString();
+        }
+
+        if (failedLoginLimit is { } attempts)
+        {
+            configuration["Identity:Lockout:MaxFailedAccessAttempts"] = attempts.ToString();
         }
 
         if (postgres)

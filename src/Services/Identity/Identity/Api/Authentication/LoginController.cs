@@ -12,35 +12,38 @@ namespace Identity.Api.Authentication;
 [Route("identity/login")]
 public sealed class LoginController(
     IAuthenticationStore store,
-    IAntiforgery antiforgery) : ControllerBase
+    IAntiforgery antiforgery,
+    LoginFlow loginFlow) : ControllerBase
 {
     [HttpGet]
-    public IActionResult SignIn([FromQuery] string? returnUrl)
+    public IActionResult SignIn([FromQuery] string? flow)
     {
-        string target = NormalizeReturnUrl(returnUrl) ?? string.Empty;
-        return Render(StatusCodes.Status200OK, target);
+        return loginFlow.Read(HttpContext, flow) is null ? BadRequest() : Render(StatusCodes.Status200OK, flow!);
     }
 
     [HttpPost]
     [RequestSizeLimit(16 * 1024)]
     public async Task<IActionResult> SignInAsync([FromForm] LoginRequest request, CancellationToken ct)
     {
+        string? returnUrl = loginFlow.Read(HttpContext, request.Flow);
+        if (returnUrl is null)
+        {
+            return BadRequest();
+        }
+
         try
         {
             await antiforgery.ValidateRequestAsync(HttpContext);
         }
         catch (AntiforgeryValidationException)
         {
-            return Render(StatusCodes.Status400BadRequest, request.ReturnUrl ?? string.Empty,
-                request.Email, LoginPage.RejectedMessage);
+            return BadRequest();
         }
 
-        string? returnUrl = NormalizeReturnUrl(request.ReturnUrl);
-        if (returnUrl is null
-            || string.IsNullOrWhiteSpace(request.Email)
-            || string.IsNullOrWhiteSpace(request.Password))
+        string flow = request.Flow!;
+        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
         {
-            return Render(StatusCodes.Status200OK, request.ReturnUrl ?? string.Empty,
+            return Render(StatusCodes.Status200OK, flow,
                 request.Email, LoginPage.RejectedMessage);
         }
 
@@ -53,9 +56,9 @@ public sealed class LoginController(
                 await SignInCookieAsync(result, ct);
                 return LocalRedirect(returnUrl);
             case PasswordSignInStatus.Rejected:
-                return Render(StatusCodes.Status200OK, returnUrl, request.Email, LoginPage.RejectedMessage);
+                return Render(StatusCodes.Status200OK, flow, request.Email, LoginPage.RejectedMessage);
             case PasswordSignInStatus.DependencyUnavailable:
-                return Render(StatusCodes.Status503ServiceUnavailable, returnUrl,
+                return Render(StatusCodes.Status503ServiceUnavailable, flow,
                     request.Email, LoginPage.UnavailableMessage);
             default:
                 throw new UnreachableException();
@@ -81,19 +84,10 @@ public sealed class LoginController(
         ct.ThrowIfCancellationRequested();
     }
 
-    private ContentResult Render(int statusCode, string returnUrl, string? email = null, string? message = null)
+    private ContentResult Render(int statusCode, string flow, string? email = null, string? message = null)
     {
         string token = antiforgery.GetAndStoreTokens(HttpContext).RequestToken
             ?? throw new InvalidOperationException("Antiforgery did not produce a request token.");
-        return LoginPage.Render(statusCode, token, returnUrl, email, message);
-    }
-
-    private string? NormalizeReturnUrl(string? returnUrl)
-    {
-        return !string.IsNullOrWhiteSpace(returnUrl)
-            && Url.IsLocalUrl(returnUrl)
-            && returnUrl.StartsWith("/connect/authorize", StringComparison.Ordinal)
-            ? returnUrl
-            : null;
+        return LoginPage.Render(statusCode, token, flow, email, message);
     }
 }

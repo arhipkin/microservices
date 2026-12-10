@@ -1,8 +1,4 @@
 namespace Identity.Application.Authentication;
 
-public enum SessionValidationResult
-{
-    Active,
-    Revoked,
-    Unavailable,
-}
+public readonly record struct SessionValidationResult(
+    SessionValidationStatus Status, DateTimeOffset? ExpiresAtUtc = null);

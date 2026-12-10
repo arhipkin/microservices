@@ -37,11 +37,11 @@ public sealed class UserInfoController(IAuthenticationStore store) : ControllerB
             return Unauthorized();
         }
 
-        switch (await store.ValidateSessionAsync(parsedSession, parsedVersion, ct))
+        switch ((await store.ValidateSessionAsync(parsedSession, parsedVersion, ct)).Status)
         {
-            case SessionValidationResult.Active:
+            case SessionValidationStatus.Active:
                 return Ok(new UserInfoResponse(subject));
-            case SessionValidationResult.Revoked:
+            case SessionValidationStatus.Revoked:
                 return Unauthorized();
             default:
                 return StatusCode(StatusCodes.Status503ServiceUnavailable);

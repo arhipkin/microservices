@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace Gateway.IntegrationTests;
@@ -13,13 +14,17 @@ namespace Gateway.IntegrationTests;
 public sealed class ProductionTransportTests
 {
     [Fact]
-    public void ProductionStart_RejectsHttpUpstream()
+    public async Task ProductionStart_RejectsHttpUpstream()
     {
         var builder = WebApplication.CreateBuilder([
             "--environment", "Production",
             "--Identity:Address", "http://identity.example",
         ]);
-        var error = Assert.Throws<InvalidOperationException>(() => Program.BuildApp(builder));
+        var error = await Assert.ThrowsAsync<OptionsValidationException>(async () =>
+        {
+            await using var app = Program.BuildApp(builder);
+            await app.StartAsync();
+        });
         Assert.Contains("Identity:Address must be an absolute HTTPS origin", error.Message);
     }
 

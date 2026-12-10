@@ -9,12 +9,12 @@ internal static class LoginPage
     public const string RejectedMessage = "Не удалось войти. Проверьте email и пароль.";
     public const string UnavailableMessage = "Сервис временно недоступен. Повторите попытку позже.";
 
-    public static ContentResult Render(int statusCode, string requestToken, string returnUrl,
+    public static ContentResult Render(int statusCode, string requestToken, string flow,
         string? email = null, string? message = null)
     {
         string heading = WebUtility.HtmlEncode(message ?? DefaultMessage);
         string requestTokenValue = WebUtility.HtmlEncode(requestToken);
-        string returnUrlValue = WebUtility.HtmlEncode(returnUrl);
+        string flowValue = WebUtility.HtmlEncode(flow);
         string emailValue = WebUtility.HtmlEncode(email ?? string.Empty);
         string html = $"""
             <!DOCTYPE html>
@@ -30,7 +30,7 @@ internal static class LoginPage
                 <p>{heading}</p>
                 <form method="post" action="/identity/login">
                   <input type="hidden" name="__RequestVerificationToken" value="{requestTokenValue}">
-                  <input type="hidden" name="ReturnUrl" value="{returnUrlValue}">
+                  <input type="hidden" name="Flow" value="{flowValue}">
                   <label for="email">Email</label>
                   <input id="email" name="Email" type="email" autocomplete="username" value="{emailValue}" required>
                   <label for="password">Пароль</label>
