@@ -27,6 +27,22 @@ Content-Type: application/json
   "password": "AnotherTest2!"
 }
 
+### Request a new confirmation message
+POST {{identityUrl}}/identity/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "reader@example.org"
+}
+
+### Request a new confirmation message with invalid input
+POST {{identityUrl}}/identity/resend-confirmation
+Content-Type: application/json
+
+{
+  "email": "not-an-email"
+}
+
 ### Liveness
 GET {{identityUrl}}/health/live
 

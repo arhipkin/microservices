@@ -1,8 +1,6 @@
-using System.Text;
 using Identity.Application.Registration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -12,7 +10,7 @@ namespace Identity.Infrastructure.Registration;
 internal sealed class RegistrationStore(
     IdentityDatabase database,
     UserManager<IdentityUser> users,
-    ConfirmationSettings confirmation,
+    ConfirmationRequestFactory requests,
     TimeProvider clock,
     ILogger<RegistrationStore> logger) : IRegistrationStore
 {
@@ -33,28 +31,16 @@ internal sealed class RegistrationStore(
             }
 
             DateTime issuedAtUtc = clock.GetUtcNow().UtcDateTime;
-            string token = await users.GenerateEmailConfirmationTokenAsync(account);
-            string url = QueryHelpers.AddQueryString(
-                new Uri(confirmation.GatewayOrigin, "/identity/confirm-email").AbsoluteUri,
-                new Dictionary<string, string?>
-                {
-                    ["userId"] = account.Id,
-                    ["token"] = WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(token)),
-                });
-
-            database.ConfirmationOutbox.Add(new ConfirmationRequest
+            ConfirmationRequest request = await requests.CreateAsync(account, email, issuedAtUtc, correlation);
+            database.ConfirmationOutbox.Add(request);
+            database.ConfirmationThrottles.Add(new ConfirmationThrottle
             {
-                MessageId = Guid.NewGuid(),
-                RecipientEmail = email,
-                ConfirmationUrl = url,
-                ExpiresAtUtc = issuedAtUtc + confirmation.Lifetime,
-                CorrelationId = correlation.Id,
-                TraceParent = correlation.TraceParent,
-                TraceState = correlation.TraceState,
-                NextAttemptAtUtc = issuedAtUtc,
+                UserId = account.Id,
+                LastRequestedAtUtc = issuedAtUtc,
+                Version = Guid.NewGuid(),
             });
 
-            // The account is saved by UserManager inside this transaction; the Outbox row commits with it.
+            // The account is saved by UserManager inside this transaction; the Outbox row and pause commit with it.
             await database.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return RegistrationResult.Created;

@@ -17,7 +17,7 @@ namespace Identity.Infrastructure.Migrations.Sqlite
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.14");
 
-            modelBuilder.Entity("Identity.Infrastructure.ConfirmationRequest", b =>
+            modelBuilder.Entity("Identity.Infrastructure.Persistence.ConfirmationRequest", b =>
                 {
                     b.Property<Guid>("MessageId")
                         .ValueGeneratedOnAdd()
@@ -55,6 +55,23 @@ namespace Identity.Infrastructure.Migrations.Sqlite
                     b.HasIndex("DeliveredAtUtc", "NextAttemptAtUtc");
 
                     b.ToTable("ConfirmationOutbox");
+                });
+
+            modelBuilder.Entity("Identity.Infrastructure.Persistence.ConfirmationThrottle", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("LastRequestedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("ConfirmationThrottles");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>

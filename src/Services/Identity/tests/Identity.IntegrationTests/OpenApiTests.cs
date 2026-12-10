@@ -20,5 +20,7 @@ public sealed class OpenApiTests
         JsonElement paths = document.RootElement.GetProperty("paths");
         Assert.True(paths.TryGetProperty("/identity/register", out JsonElement registration));
         Assert.True(registration.TryGetProperty("post", out _));
+        Assert.True(paths.TryGetProperty("/identity/resend-confirmation", out JsonElement resend));
+        Assert.True(resend.TryGetProperty("post", out _));
     }
 }

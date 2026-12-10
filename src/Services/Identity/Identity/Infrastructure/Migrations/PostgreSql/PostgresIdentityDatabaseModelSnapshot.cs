@@ -22,7 +22,7 @@ namespace Identity.Infrastructure.Migrations.PostgreSql
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
-            modelBuilder.Entity("Identity.Infrastructure.ConfirmationRequest", b =>
+            modelBuilder.Entity("Identity.Infrastructure.Persistence.ConfirmationRequest", b =>
                 {
                     b.Property<Guid>("MessageId")
                         .ValueGeneratedOnAdd()
@@ -60,6 +60,23 @@ namespace Identity.Infrastructure.Migrations.PostgreSql
                     b.HasIndex("DeliveredAtUtc", "NextAttemptAtUtc");
 
                     b.ToTable("ConfirmationOutbox");
+                });
+
+            modelBuilder.Entity("Identity.Infrastructure.Persistence.ConfirmationThrottle", b =>
+                {
+                    b.Property<string>("UserId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("LastRequestedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("ConfirmationThrottles");
                 });
 
             modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>

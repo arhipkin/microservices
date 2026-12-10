@@ -23,12 +23,12 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
     public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
         IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
-        TimeSpan? confirmationLifetime = null)
+        TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null)
     {
         var fixture = new IdentityFixture();
         try
         {
-            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, ct);
+            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause, ct);
             return fixture;
         }
         catch
@@ -70,7 +70,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
     }
 
     private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable,
-        TimeSpan? confirmationLifetime, CancellationToken ct)
+        TimeSpan? confirmationLifetime, TimeSpan? resendPause, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -91,6 +91,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (confirmationLifetime is { } lifetime)
         {
             configuration["Confirmation:Lifetime"] = lifetime.ToString();
+        }
+
+        if (resendPause is { } pause)
+        {
+            configuration["Confirmation:ResendPause"] = pause.ToString();
         }
 
         if (postgres)

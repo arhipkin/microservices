@@ -6,6 +6,7 @@ internal sealed class ConfirmationOptions
 
     public string? GatewayOrigin { get; init; }
     public TimeSpan Lifetime { get; init; } = TimeSpan.FromHours(24);
+    public TimeSpan ResendPause { get; init; } = TimeSpan.FromMinutes(1);
 
     public static bool IsGatewayOrigin(string? value, bool allowHttp)
     {

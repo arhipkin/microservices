@@ -65,6 +65,9 @@ public sealed class RegistrationTests
         Assert.True(await users.CheckPasswordAsync(account, Password));
         ConfirmationRequest outbox = await database.ConfirmationOutbox.SingleAsync(ct);
         Assert.Equal(correlation, outbox.CorrelationId);
+        ConfirmationThrottle throttle = await database.ConfirmationThrottles.SingleAsync(ct);
+        Assert.Equal(account.Id, throttle.UserId);
+        Assert.InRange(throttle.LastRequestedAtUtc, before, after);
         Assert.True(ActivityContext.TryParse(outbox.TraceParent, outbox.TraceState, out ActivityContext storedTrace));
         Assert.Equal(traceId, storedTrace.TraceId.ToHexString());
         Assert.Equal("vendor=value", storedTrace.TraceState);
