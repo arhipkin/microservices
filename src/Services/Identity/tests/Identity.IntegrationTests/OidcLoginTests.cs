@@ -8,7 +8,9 @@ using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using OpenIddict.Abstractions;
 using Xunit;
 
@@ -23,6 +25,7 @@ public sealed class OidcLoginTests
     private const string TokenPath = "/connect/token";
     private const string UserInfoPath = "/connect/userinfo";
     private const string LoginPath = "/identity/login";
+    private const string LogoutPath = "/identity/logout";
     private const string RejectedMessage = "Не удалось войти. Проверьте email и пароль.";
 
     [Fact]
@@ -577,6 +580,175 @@ public sealed class OidcLoginTests
         Assert.Contains(RejectedMessage, await rejected.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Logout_GetOnlyShowsFormAndMissingAntiforgeryDoesNotEndSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        Assert.Equal(HttpStatusCode.OK, form.StatusCode);
+        Assert.Equal("text/html", form.Content.Headers.ContentType?.MediaType);
+        (_, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        Assert.False(string.IsNullOrWhiteSpace(sessionToken));
+
+        using HttpResponseMessage stillActive = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+
+        using HttpResponseMessage missingAntiforgery = await SubmitLogoutAsync(
+            fixture, jar, requestToken: null, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, missingAntiforgery.StatusCode);
+        Assert.DoesNotContain("Вы вышли", await missingAntiforgery.Content.ReadAsStringAsync(ct),
+            StringComparison.Ordinal);
+
+        using HttpResponseMessage afterRejection = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, afterRejection.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
+        Assert.Null(session.EndedAtUtc);
+        Assert.False(await database.LoginAudits.AnyAsync(item => item.Action == "logout", ct));
+    }
+
+    [Fact]
+    public async Task Logout_EndsOnlyOriginalSessionAndRevokesItsCookieCodeAndToken()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        IdentityUser account = await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var laptop = new CookieJar();
+        var phone = new CookieJar();
+
+        string laptopVerifier = CreateVerifier();
+        string laptopCode = await SignInAndGetCodeAsync(fixture, laptop, "state-1", "nonce-1", laptopVerifier, ct);
+        TokenResponse laptopToken = await ExchangeAsync(fixture, laptopCode, laptopVerifier, ct);
+        string pendingVerifier = CreateVerifier();
+        string pendingCode = await AuthorizeWithoutPasswordAsync(
+            fixture, laptop, "state-2", "nonce-2", pendingVerifier, ct);
+
+        string phoneVerifier = CreateVerifier();
+        string phoneCode = await SignInAndGetCodeAsync(fixture, phone, "state-3", "nonce-3", phoneVerifier, ct);
+        TokenResponse phoneToken = await ExchangeAsync(fixture, phoneCode, phoneVerifier, ct);
+
+        string oldCookie = laptop.HeaderValue;
+        using HttpResponseMessage form = await SendAsync(fixture, laptop, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, laptop, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        Assert.Contains("Вы вышли", await logout.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using HttpResponseMessage revokedToken = await GetUserInfoAsync(fixture, laptop, laptopToken.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedToken.StatusCode);
+
+        using HttpResponseMessage pending = await TokenRequestAsync(fixture, pendingCode, pendingVerifier, ct);
+        await AssertOAuthErrorAsync(pending, "invalid_grant", ct);
+
+        using var oldCookieRequest = new HttpRequestMessage(HttpMethod.Get,
+            AuthorizePathOf("state-4", "nonce-4", Challenge(CreateVerifier())));
+        oldCookieRequest.Headers.TryAddWithoutValidation("Cookie", oldCookie);
+        using HttpResponseMessage replayedCookie = await fixture.Client.SendAsync(oldCookieRequest, ct);
+        Assert.Equal(HttpStatusCode.Found, replayedCookie.StatusCode);
+        Assert.StartsWith(LoginPath, LocationPath(replayedCookie), StringComparison.Ordinal);
+
+        using HttpResponseMessage independentToken = await GetUserInfoAsync(fixture, phone, phoneToken.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, independentToken.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        List<IdentitySession> sessions = await database.IdentitySessions.AsNoTracking()
+            .OrderBy(session => session.CreatedAtUtc)
+            .ToListAsync(ct);
+        Assert.Equal(2, sessions.Count);
+        Assert.NotNull(sessions[0].EndedAtUtc);
+        Assert.Null(sessions[1].EndedAtUtc);
+
+        LoginAudit audit = await database.LoginAudits.SingleAsync(item => item.Action == "logout", ct);
+        Assert.Equal("succeeded", audit.Outcome);
+        Assert.Equal(account.Id, audit.TargetId);
+        Assert.NotEqual(Guid.Empty, audit.CorrelationId);
+    }
+
+    [Fact]
+    public async Task Logout_RepeatAfterNewLoginKeepsNewSessionActive()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+
+        string firstVerifier = CreateVerifier();
+        string firstCode = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", firstVerifier, ct);
+        TokenResponse first = await ExchangeAsync(fixture, firstCode, firstVerifier, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        Assert.Contains("Вы вышли", await logout.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using HttpResponseMessage revoked = await GetUserInfoAsync(fixture, jar, first.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+
+        string secondVerifier = CreateVerifier();
+        string secondCode = await SignInAndGetCodeAsync(fixture, jar, "state-2", "nonce-2", secondVerifier, ct);
+        TokenResponse second = await ExchangeAsync(fixture, secondCode, secondVerifier, ct);
+
+        using HttpResponseMessage repeated = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Contains("Вы вышли", await repeated.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using HttpResponseMessage newSession = await GetUserInfoAsync(fixture, jar, second.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, newSession.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        Assert.Equal(2, await database.IdentitySessions.CountAsync(ct));
+        Assert.Equal(1, await database.IdentitySessions.CountAsync(session => session.EndedAtUtc != null, ct));
+        LoginAudit audit = await database.LoginAudits.SingleAsync(item => item.Action == "logout", ct);
+        Assert.Equal("succeeded", audit.Outcome);
+    }
+
+    [Fact]
+    public async Task Logout_DatabaseFailureReportsNoSuccessAndKeepsSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var failure = new FailLogoutWrite();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: failure);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+
+        failure.Armed = true;
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, logout.StatusCode);
+        Assert.Equal("text/html", logout.Content.Headers.ContentType?.MediaType);
+        Assert.DoesNotContain("Вы вышли", await logout.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using HttpResponseMessage stillActive = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
+        Assert.Null(session.EndedAtUtc);
+        Assert.False(await database.LoginAudits.AnyAsync(item => item.Action == "logout", ct));
+    }
+
     private static async Task<string> SignInAndGetCodeAsync(
         IdentityFixture fixture, CookieJar jar, string state, string nonce, string verifier, CancellationToken ct)
     {
@@ -701,6 +873,28 @@ public sealed class OidcLoginTests
         return (token, returnUrl);
     }
 
+    private static async Task<(string Token, string Session)> ReadLogoutFormAsync(
+        HttpResponseMessage response, CancellationToken ct)
+    {
+        string html = await response.Content.ReadAsStringAsync(ct);
+        string token = MatchHiddenInput(html, "__RequestVerificationToken");
+        string session = WebUtility.HtmlDecode(MatchHiddenInput(html, "Session"));
+        return (token, session);
+    }
+
+    private static async Task<HttpResponseMessage> SubmitLogoutAsync(
+        IdentityFixture fixture, CookieJar jar, string? requestToken, string session, CancellationToken ct)
+    {
+        var fields = new Dictionary<string, string> { ["Session"] = session };
+        if (requestToken is not null)
+        {
+            fields["__RequestVerificationToken"] = requestToken;
+        }
+
+        using var content = new FormUrlEncodedContent(fields);
+        return await SendAsync(fixture, jar, HttpMethod.Post, LogoutPath, content, ct);
+    }
+
     private static string LocationPath(HttpResponseMessage response)
     {
         Uri location = response.Headers.Location
@@ -809,6 +1003,28 @@ public sealed class OidcLoginTests
         return JsonDocument.Parse(WebEncoders.Base64UrlDecode(parts[1]));
     }
 
+    private sealed class FailLogoutWrite : SaveChangesInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (Armed)
+            {
+                Armed = false;
+                throw new TransientAvailabilityException();
+            }
+
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class TransientAvailabilityException() : NpgsqlException("Test availability failure.")
+    {
+        public override bool IsTransient => true;
+    }
+
     private sealed record TokenResponse(
         string? AccessToken, string? TokenType, int ExpiresIn, string? RefreshToken, string? IdToken);
 
@@ -845,12 +1061,15 @@ public sealed class OidcLoginTests
             }
         }
 
+        public string HeaderValue => _cookies.Count > 0
+            ? string.Join("; ", _cookies.Select(cookie => $"{cookie.Key}={cookie.Value}"))
+            : string.Empty;
+
         public void Apply(HttpRequestMessage request)
         {
             if (_cookies.Count > 0)
             {
-                request.Headers.TryAddWithoutValidation("Cookie",
-                    string.Join("; ", _cookies.Select(cookie => $"{cookie.Key}={cookie.Value}")));
+                request.Headers.TryAddWithoutValidation("Cookie", HeaderValue);
             }
         }
     }
