@@ -201,6 +201,96 @@ public sealed class OidcLoginTests
     }
 
     [Fact]
+    public async Task AuthorizationCodeFlow_RepeatWithoutPasswordReusesActiveSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+
+        string firstVerifier = CreateVerifier();
+        string firstCode = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", firstVerifier, ct);
+        TokenResponse first = await ExchangeAsync(fixture, firstCode, firstVerifier, ct);
+        using HttpResponseMessage firstInfo = await GetUserInfoAsync(fixture, jar, first.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, firstInfo.StatusCode);
+
+        string secondVerifier = CreateVerifier();
+        string secondCode = await AuthorizeWithoutPasswordAsync(fixture, jar, "state-2", "nonce-2", secondVerifier, ct);
+        TokenResponse second = await ExchangeAsync(fixture, secondCode, secondVerifier, ct);
+
+        Assert.False(string.IsNullOrWhiteSpace(second.AccessToken));
+        Assert.Null(second.RefreshToken);
+        using HttpResponseMessage secondInfo = await GetUserInfoAsync(fixture, jar, second.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, secondInfo.StatusCode);
+
+        Assert.Equal(1, await CountSessionsAsync(fixture, ct));
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        var session = await database.IdentitySessions.SingleAsync(ct);
+        Assert.InRange((session.ExpiresAtUtc - session.CreatedAtUtc).TotalHours, 7.99, 8.01);
+    }
+
+    [Fact]
+    public async Task UserInfo_ExpiredAccessTokenReturnsUnauthorizedWithoutEndingSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, accessTokenLifetime: TimeSpan.FromSeconds(1));
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+
+        string expiredVerifier = CreateVerifier();
+        string expiredCode = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", expiredVerifier, ct);
+        TokenResponse expired = await ExchangeAsync(fixture, expiredCode, expiredVerifier, ct);
+        Assert.InRange(expired.ExpiresIn, 0, 1);
+
+        await Task.Delay(TimeSpan.FromSeconds(1.5), ct);
+
+        using HttpResponseMessage rejected = await GetUserInfoAsync(fixture, jar, expired.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
+
+        string activeVerifier = CreateVerifier();
+        string activeCode = await AuthorizeWithoutPasswordAsync(fixture, jar, "state-2", "nonce-2", activeVerifier, ct);
+        TokenResponse active = await ExchangeAsync(fixture, activeCode, activeVerifier, ct);
+        using HttpResponseMessage accepted = await GetUserInfoAsync(fixture, jar, active.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+
+        Assert.Equal(1, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task AuthorizationCodeFlow_CapsAccessTokenToSessionAndExpiredSessionRequiresPassword()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+
+        string loginVerifier = CreateVerifier();
+        _ = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", loginVerifier, ct);
+
+        await SetSessionExpiryAsync(fixture, DateTime.UtcNow.AddSeconds(10), ct);
+
+        string cappedVerifier = CreateVerifier();
+        string cappedCode = await AuthorizeWithoutPasswordAsync(fixture, jar, "state-2", "nonce-2", cappedVerifier, ct);
+        TokenResponse capped = await ExchangeAsync(fixture, cappedCode, cappedVerifier, ct);
+        Assert.InRange(capped.ExpiresIn, 1, 10);
+
+        await SetSessionExpiryAsync(fixture, DateTime.UtcNow.AddSeconds(-1), ct);
+
+        using HttpResponseMessage expired = await GetUserInfoAsync(fixture, jar, capped.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+
+        using HttpResponseMessage challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state-3", "nonce-3", Challenge(CreateVerifier())), ct: ct);
+        Assert.Equal(HttpStatusCode.Found, challenge.StatusCode);
+        Assert.StartsWith(LoginPath, LocationPath(challenge), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Login_UnconfirmedAccount_ShowsNeutralRejectionAndRecordsAudit()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -397,6 +487,39 @@ public sealed class OidcLoginTests
         string? code = query["code"].ToString();
         Assert.False(string.IsNullOrWhiteSpace(code));
         return code;
+    }
+
+    private static async Task<string> AuthorizeWithoutPasswordAsync(
+        IdentityFixture fixture, CookieJar jar, string state, string nonce, string verifier, CancellationToken ct)
+    {
+        using HttpResponseMessage response = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf(state, nonce, Challenge(verifier)), ct: ct);
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+        Uri callback = response.Headers.Location!;
+        Assert.True(callback.IsAbsoluteUri, "An active session should return the browser to the client.");
+        Assert.StartsWith(IdentityFixture.TestRedirectUri, callback.AbsoluteUri, StringComparison.Ordinal);
+        var query = QueryHelpers.ParseQuery(callback.Query);
+        Assert.Equal(state, query["state"].ToString());
+        string? code = query["code"].ToString();
+        Assert.False(string.IsNullOrWhiteSpace(code));
+        return code;
+    }
+
+    private static Task<HttpResponseMessage> GetUserInfoAsync(
+        IdentityFixture fixture, CookieJar jar, string accessToken, CancellationToken ct)
+    {
+        return SendAsync(fixture, jar, HttpMethod.Get, UserInfoPath, ct: ct,
+            configure: request => request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {accessToken}"));
+    }
+
+    private static async Task SetSessionExpiryAsync(
+        IdentityFixture fixture, DateTime expiresAtUtc, CancellationToken ct)
+    {
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        int updated = await database.IdentitySessions.ExecuteUpdateAsync(
+            setters => setters.SetProperty(session => session.ExpiresAtUtc, expiresAtUtc), ct);
+        Assert.Equal(1, updated);
     }
 
     private static async Task<TokenResponse> ExchangeAsync(
