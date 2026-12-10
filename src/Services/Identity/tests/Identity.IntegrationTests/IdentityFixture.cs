@@ -29,13 +29,14 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
         TimeSpan? authorizationCodeLifetime = null, TimeSpan? sessionLifetime = null,
-        TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null)
+        TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
-                initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit, ct);
+                initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
+                lockoutDuration, ct);
             return fixture;
         }
         catch
@@ -80,7 +81,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? confirmationLifetime, TimeSpan? resendPause,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
-        int? failedLoginLimit, CancellationToken ct)
+        int? failedLoginLimit, TimeSpan? lockoutDuration, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -129,6 +130,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (failedLoginLimit is { } attempts)
         {
             configuration["Identity:Lockout:MaxFailedAccessAttempts"] = attempts.ToString();
+        }
+
+        if (lockoutDuration is { } duration)
+        {
+            configuration["Identity:Lockout:DefaultLockoutTimeSpan"] = duration.ToString();
         }
 
         if (postgres)
