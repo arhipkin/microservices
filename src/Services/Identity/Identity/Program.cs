@@ -2,8 +2,10 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Identity.Api.Middleware;
 using Identity.Api.Problems;
+using Identity.Application.Confirmation;
 using Identity.Application.Registration;
 using Identity.Infrastructure.Configuration;
+using Identity.Infrastructure.Confirmation;
 using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Registration;
@@ -35,6 +37,8 @@ internal static class Program
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IRegistrationStore, RegistrationStore>();
         services.AddScoped<RegisterAccount>();
+        services.AddScoped<IEmailConfirmationStore, EmailConfirmationStore>();
+        services.AddScoped<ConfirmEmailAccount>();
 
         ConfigureDatabase(services, config, development);
         IDataProtectionBuilder protection = services.AddDataProtection();
