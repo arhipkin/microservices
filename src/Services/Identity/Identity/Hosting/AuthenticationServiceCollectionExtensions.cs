@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Identity.Api.Authentication;
+using Identity.Api.Logout;
 using Identity.Application.Authentication;
 using Identity.Infrastructure.Authentication;
 using Identity.Infrastructure.Configuration;
@@ -48,6 +49,7 @@ internal static class AuthenticationServiceCollectionExtensions
     private static void ConfigureSessionCookie(IServiceCollection services, bool development)
     {
         services.AddSingleton<LoginFlow>();
+        services.AddSingleton<LogoutSessionToken>();
         services.AddSingleton<IAntiforgeryAdditionalDataProvider>(sp => sp.GetRequiredService<LoginFlow>());
         services.AddAntiforgery(options =>
         {

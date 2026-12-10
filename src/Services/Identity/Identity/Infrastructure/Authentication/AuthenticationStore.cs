@@ -16,7 +16,8 @@ internal sealed class AuthenticationStore(
     TimeProvider clock,
     ILogger<AuthenticationStore> logger) : IAuthenticationStore
 {
-    private const string Action = "login";
+    private const string LoginAction = "login";
+    private const string LogoutAction = "logout";
     private const string Succeeded = "succeeded";
     private const string Failed = "failed";
 
@@ -29,7 +30,7 @@ internal sealed class AuthenticationStore(
             IdentityUser? account = await users.FindByEmailAsync(email);
             if (account is null)
             {
-                AddAudit(Failed, actorId: null, targetId: null, correlation, nowUtc);
+                AddAudit(LoginAction, Failed, actorId: null, targetId: null, correlation, nowUtc);
                 await database.SaveChangesAsync(ct);
                 return new PasswordSignInResult(PasswordSignInStatus.Rejected);
             }
@@ -38,7 +39,7 @@ internal sealed class AuthenticationStore(
             if (state?.IsBlocked == true ||
                 !(await signIn.CheckPasswordSignInAsync(account, password, lockoutOnFailure: true)).Succeeded)
             {
-                AddAudit(Failed, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
+                AddAudit(LoginAction, Failed, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
                 await database.SaveChangesAsync(ct);
                 return new PasswordSignInResult(PasswordSignInStatus.Rejected);
             }
@@ -58,7 +59,7 @@ internal sealed class AuthenticationStore(
                 RevocationVersion = state.RevocationVersion,
             };
             database.IdentitySessions.Add(session);
-            AddAudit(Succeeded, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
+            AddAudit(LoginAction, Succeeded, actorId: account.Id, targetId: account.Id, correlation, nowUtc);
             await database.SaveChangesAsync(ct);
 
             return new PasswordSignInResult(PasswordSignInStatus.Succeeded, session.Id, account.Id,
@@ -105,14 +106,55 @@ internal sealed class AuthenticationStore(
         }
     }
 
-    private void AddAudit(string outcome, string? actorId, string? targetId,
+    public async Task<LogoutResult> LogoutAsync(
+        Guid sessionId, RequestCorrelation correlation, CancellationToken ct)
+    {
+        try
+        {
+            DateTime nowUtc = clock.GetUtcNow().UtcDateTime;
+            await using var transaction = await database.Database.BeginTransactionAsync(ct);
+
+            IdentitySession? session = await database.IdentitySessions
+                .AsNoTracking()
+                .SingleOrDefaultAsync(item => item.Id == sessionId, ct);
+            if (session is null)
+            {
+                AddAudit(LogoutAction, Failed, actorId: null, targetId: null, correlation, nowUtc);
+                await database.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
+                return new LogoutResult(LogoutStatus.Rejected);
+            }
+
+            // A conditional update makes ending the session atomic: concurrent repeat
+            // requests can read the session as active, but only the request that actually
+            // transitions EndedAtUtc from null records the success audit.
+            int ended = await database.IdentitySessions
+                .Where(item => item.Id == sessionId && item.EndedAtUtc == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.EndedAtUtc, nowUtc), ct);
+            if (ended == 1)
+            {
+                AddAudit(LogoutAction, Succeeded, session.UserId, session.UserId, correlation, nowUtc);
+                await database.SaveChangesAsync(ct);
+            }
+
+            await transaction.CommitAsync(ct);
+            return new LogoutResult(LogoutStatus.Succeeded);
+        }
+        catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))
+        {
+            logger.LogWarning("Identity database was unavailable during logout.");
+            return new LogoutResult(LogoutStatus.DependencyUnavailable);
+        }
+    }
+
+    private void AddAudit(string action, string outcome, string? actorId, string? targetId,
         RequestCorrelation correlation, DateTime occurredAtUtc)
     {
         database.LoginAudits.Add(new LoginAudit
         {
             Id = Guid.NewGuid(),
             OccurredAtUtc = occurredAtUtc,
-            Action = Action,
+            Action = action,
             Outcome = outcome,
             CorrelationId = correlation.Id,
             ActorId = actorId,
