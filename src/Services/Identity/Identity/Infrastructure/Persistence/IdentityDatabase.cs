@@ -11,10 +11,14 @@ internal abstract class IdentityDatabase(DbContextOptions options)
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
     public DbSet<ConfirmationRequest> ConfirmationOutbox => Set<ConfirmationRequest>();
     public DbSet<ConfirmationThrottle> ConfirmationThrottles => Set<ConfirmationThrottle>();
+    public DbSet<IdentitySession> IdentitySessions => Set<IdentitySession>();
+    public DbSet<AccountState> AccountStates => Set<AccountState>();
+    public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.UseOpenIddict();
 
         // UserManager and the relational constraint both enforce normalized email uniqueness.
         builder.Entity<IdentityUser>().HasIndex(user => user.NormalizedEmail).IsUnique();
@@ -30,6 +34,30 @@ internal abstract class IdentityDatabase(DbContextOptions options)
         {
             throttle.HasKey(state => state.UserId);
             throttle.Property(state => state.Version).IsConcurrencyToken();
+        });
+
+        builder.Entity<IdentitySession>(session =>
+        {
+            session.HasKey(item => item.Id);
+            session.Property(item => item.UserId).HasMaxLength(450);
+            session.HasIndex(item => item.UserId);
+            session.HasIndex(item => item.ExpiresAtUtc);
+        });
+
+        builder.Entity<AccountState>(state =>
+        {
+            state.HasKey(item => item.UserId);
+            state.Property(item => item.UserId).HasMaxLength(450);
+        });
+
+        builder.Entity<LoginAudit>(audit =>
+        {
+            audit.HasKey(item => item.Id);
+            audit.Property(item => item.Action).HasMaxLength(64);
+            audit.Property(item => item.Outcome).HasMaxLength(32);
+            audit.Property(item => item.ActorId).HasMaxLength(450);
+            audit.Property(item => item.TargetId).HasMaxLength(450);
+            audit.HasIndex(item => item.OccurredAtUtc);
         });
     }
 }

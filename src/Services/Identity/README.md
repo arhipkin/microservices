@@ -32,6 +32,16 @@ curl -i http://localhost:5080/identity/register \
 
 `POST /identity/resend-confirmation` принимает `email` без аутентификации и всегда возвращает нейтральный `200` с сообщением «Если адрес ожидает подтверждения, проверьте почту» для неизвестного, подтверждённого и ожидающего подтверждения адреса. Новый запрос в Outbox создаётся только для неподтверждённого адреса после паузы `Confirmation__ResendPause` (по умолчанию 1 минута). Пауза и новый запрос фиксируются одной транзакцией; внутри паузы ответ тот же, но письмо не создаётся. Новое письмо получает новый `messageId`, а прежняя действующая ссылка не аннулируется и не продлевается. Ошибки JSON API возвращают `ProblemDetails` с `code`: `invalid_input` для некорректного email и `dependency_unavailable` при недоступной БД.
 
+## OIDC-вход и UserInfo
+
+Identity публикует OpenID Connect Discovery, Authorization Code + PKCE `S256`, token endpoint и UserInfo. Публичный issuer и адреса берутся из `Oidc__Issuer` и должны совпадать с внешним origin Gateway; локально это `http://localhost:5080`. Discovery доступен по `/.well-known/openid-configuration`, JWKS — по `/.well-known/jwks`.
+
+Доверенные клиенты задаются конфигурацией: `Oidc__Clients__<index>__ClientId` и `Oidc__Clients__<index>__RedirectUris__<index>` с точными адресами возврата. В `Development` уже настроен клиент `swagger-ui` с redirect URI `http://localhost:5080/swagger/oauth2-redirect.html`. Неизвестный клиент или незарегистрированный `redirect_uri` отклоняется без перенаправления на переданный адрес. После изменения конфигурации перезапустите реплики Identity: удалённый из неё клиент или URI сразу после перезапуска не принимается при авторизации и обмене кода, даже если прежняя запись OpenIddict осталась в БД.
+
+Сценарий входа: клиент открывает `/connect/authorize`; при отсутствии активной сессии Identity показывает HTML-форму `/identity/login`, привязанную к исходному запросу и защищённую antiforgery-токеном. Успешный вход создаёт серверную сессию и cookie, после чего браузер возвращается в `redirect_uri` с одноразовым кодом. Cookie в production имеет `Secure`, `HttpOnly` и `SameSite=Lax`; access token по умолчанию действует 15 минут, код авторизации — 5 минут, браузерная сессия — 8 часов (`Oidc__AccessTokenLifetime`, `Oidc__AuthorizationCodeLifetime`, `Oidc__SessionLifetime`). Refresh token не выдаётся.
+
+`GET /connect/userinfo` без действительного bearer-токена возвращает `401`, с токеном активной исходной сессии — `200` и только `sub`, который не является email. Cookie, код и токен связаны с записью сессии; при её завершении, истечении или несовпадении версии отзыва учётной записи доступ отклоняется. Срок access token не превышает время до окончания исходной сессии. Успешные и неуспешные входы пишутся в аудит без паролей, токенов, cookie и кодов. Для подтверждённой учётной записи стандартный ASP.NET Core Identity lockout по умолчанию срабатывает после 5 неудачных попыток на 5 минут. Порог и длительность настраиваются через `Identity__Lockout__MaxFailedAccessAttempts` и `Identity__Lockout__DefaultLockoutTimeSpan`; временный lockout не меняет ручную блокировку.
+
 ## Миграции и PostgreSQL
 
 `SqliteIdentityDatabase` и `PostgresIdentityDatabase` используют общую модель и отдельные миграции. При изменении модели в каталоге `Identity/` обновляйте оба набора:
@@ -44,6 +54,8 @@ dotnet ef migrations has-pending-model-changes --context PostgresIdentityDatabas
 ```
 
 Реплики не применяют миграции при старте. Для PostgreSQL передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации и выполните `dotnet ef database update --context PostgresIdentityDatabase` отдельным шагом релиза. Для запуска вне `Development` укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
+
+Вне `Development` укажите также `Oidc__Issuer` (публичный HTTPS origin Gateway) и передайте OpenIddict два отдельных PFX с закрытыми ключами: `Oidc__SigningCertificatePath` / `Oidc__SigningCertificatePassword` и `Oidc__EncryptionCertificatePath` / `Oidc__EncryptionCertificatePassword`. Все реплики одного развёртывания используют те же сертификаты; ключ Data Protection отличается от обоих ([ADR-0005](../../../docs/adr/0005-openiddict-production-certificates.md)). Для развёртывания используйте ASP.NET Core runtime 10.0.16 или более свежий патч .NET 10.
 
 ## Проверки
 

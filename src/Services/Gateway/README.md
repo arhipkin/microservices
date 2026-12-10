@@ -1,6 +1,6 @@
 # Gateway
 
-YARP проксирует только публичные маршруты Identity, сохраняя метод, путь, параметры запроса и ответ Identity. Внутренний Admin API через Gateway возвращает `404`. Список маршрутов задан в [Program.cs](Gateway/Program.cs); для JWKS используется стандартный путь OpenIddict `/.well-known/jwks`, который Identity публикует в Discovery.
+YARP проксирует только публичные маршруты Identity, сохраняя метод, путь, параметры запроса и ответ Identity. Внутренний Admin API через Gateway возвращает `404`. Список маршрутов задан в [IdentityProxyServiceCollectionExtensions.cs](Gateway/Proxy/IdentityProxyServiceCollectionExtensions.cs); для JWKS используется стандартный путь OpenIddict `/.well-known/jwks`, который Identity публикует в Discovery.
 
 ## Correlation ID
 
