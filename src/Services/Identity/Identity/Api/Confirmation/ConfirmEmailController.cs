@@ -19,7 +19,7 @@ public sealed class ConfirmEmailController(ConfirmEmailAccount confirm) : Contro
         return result switch
         {
             EmailConfirmationResult.Confirmed =>
-                ConfirmationPage.Render(StatusCodes.Status200OK, ConfirmationPage.ConfirmedMessage),
+                ConfirmationPage.Render(StatusCodes.Status200OK, ConfirmationPage.ConfirmedMessage, ConfirmationPage.SignInMessage),
             EmailConfirmationResult.InvalidOrExpired =>
                 ConfirmationPage.Render(StatusCodes.Status400BadRequest, ConfirmationPage.InvalidMessage),
             EmailConfirmationResult.DependencyUnavailable =>
