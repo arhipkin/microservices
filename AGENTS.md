@@ -103,6 +103,7 @@ microservices/
 - `dotnet-webapi` — общие практики WebApi сервисов;
 - `dependency-injection` — общие практики организации Program.cs и регистрации зависимостей DI;
 - `configuration` — общие практики работы с конфигурационными файлами и настройками используя паттерн IOptions;
+- `dotnet-webapi` — общие практики создания WebApi сервисов;
 
 ### Условное подключение технических Skills
 
