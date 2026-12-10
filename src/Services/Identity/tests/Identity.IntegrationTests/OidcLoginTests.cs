@@ -237,16 +237,19 @@ public sealed class OidcLoginTests
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         CancellationToken ct = deadline.Token;
-        await using var fixture = await IdentityFixture.CreateAsync(ct, accessTokenLifetime: TimeSpan.FromSeconds(1));
+        TimeSpan tokenLifetime = TimeSpan.FromSeconds(5);
+        await using var fixture = await IdentityFixture.CreateAsync(ct, accessTokenLifetime: tokenLifetime);
         await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
         var jar = new CookieJar();
 
         string expiredVerifier = CreateVerifier();
         string expiredCode = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", expiredVerifier, ct);
         TokenResponse expired = await ExchangeAsync(fixture, expiredCode, expiredVerifier, ct);
-        Assert.InRange(expired.ExpiresIn, 0, 1);
+        Assert.InRange(expired.ExpiresIn, 1, 5);
+        using HttpResponseMessage initiallyAccepted = await GetUserInfoAsync(fixture, jar, expired.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, initiallyAccepted.StatusCode);
 
-        await Task.Delay(TimeSpan.FromSeconds(1.5), ct);
+        await Task.Delay(tokenLifetime, ct);
 
         using HttpResponseMessage rejected = await GetUserInfoAsync(fixture, jar, expired.AccessToken!, ct);
         Assert.Equal(HttpStatusCode.Unauthorized, rejected.StatusCode);
@@ -265,21 +268,30 @@ public sealed class OidcLoginTests
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         CancellationToken ct = deadline.Token;
-        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        TimeSpan sessionLifetime = TimeSpan.FromSeconds(12);
+        await using var fixture = await IdentityFixture.CreateAsync(ct, sessionLifetime: sessionLifetime);
         await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
         var jar = new CookieJar();
 
         string loginVerifier = CreateVerifier();
         _ = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", loginVerifier, ct);
+        long loginCompleted = TimeProvider.System.GetTimestamp();
 
-        await SetSessionExpiryAsync(fixture, DateTime.UtcNow.AddSeconds(10), ct);
+        await Task.Delay(sessionLifetime / 2, ct);
 
         string cappedVerifier = CreateVerifier();
         string cappedCode = await AuthorizeWithoutPasswordAsync(fixture, jar, "state-2", "nonce-2", cappedVerifier, ct);
         TokenResponse capped = await ExchangeAsync(fixture, cappedCode, cappedVerifier, ct);
-        Assert.InRange(capped.ExpiresIn, 1, 10);
+        Assert.InRange(capped.ExpiresIn, 1, 6);
+        using HttpResponseMessage accepted = await GetUserInfoAsync(fixture, jar, capped.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
 
-        await SetSessionExpiryAsync(fixture, DateTime.UtcNow.AddSeconds(-1), ct);
+        // Login completed after the session was created, so its original deadline is at most this late.
+        TimeSpan untilOriginalDeadline = sessionLifetime - TimeProvider.System.GetElapsedTime(loginCompleted);
+        if (untilOriginalDeadline > TimeSpan.Zero)
+        {
+            await Task.Delay(untilOriginalDeadline, ct);
+        }
 
         using HttpResponseMessage expired = await GetUserInfoAsync(fixture, jar, capped.AccessToken!, ct);
         Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
@@ -510,16 +522,6 @@ public sealed class OidcLoginTests
     {
         return SendAsync(fixture, jar, HttpMethod.Get, UserInfoPath, ct: ct,
             configure: request => request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {accessToken}"));
-    }
-
-    private static async Task SetSessionExpiryAsync(
-        IdentityFixture fixture, DateTime expiresAtUtc, CancellationToken ct)
-    {
-        await using AsyncServiceScope scope = fixture.CreateScope();
-        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-        int updated = await database.IdentitySessions.ExecuteUpdateAsync(
-            setters => setters.SetProperty(session => session.ExpiresAtUtc, expiresAtUtc), ct);
-        Assert.Equal(1, updated);
     }
 
     private static async Task<TokenResponse> ExchangeAsync(
