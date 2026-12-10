@@ -14,6 +14,9 @@ namespace Identity.IntegrationTests;
 
 internal sealed class IdentityFixture : IAsyncDisposable
 {
+    public const string TestClientId = "integration-client";
+    public const string TestRedirectUri = "https://client.example/callback";
+
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("identity-tests-");
     private string? _schema;
     private WebApplication? _app;
@@ -24,13 +27,14 @@ internal sealed class IdentityFixture : IAsyncDisposable
     public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
         IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
         TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null,
-        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null)
+        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
+        TimeSpan? authorizationCodeLifetime = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
-                initializeDatabase, ct);
+                initializeDatabase, authorizationCodeLifetime, ct);
             return fixture;
         }
         catch
@@ -73,7 +77,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
     private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable,
         TimeSpan? confirmationLifetime, TimeSpan? resendPause,
-        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase, CancellationToken ct)
+        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
+        TimeSpan? authorizationCodeLifetime, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -89,6 +94,9 @@ internal sealed class IdentityFixture : IAsyncDisposable
             ["Confirmation:GatewayOrigin"] = "https://gateway.example",
             ["Database:Provider"] = postgres ? "PostgreSql" : "Sqlite",
             ["DevelopmentMailbox:Directory"] = MailboxDirectory,
+            ["Oidc:Issuer"] = "https://gateway.example",
+            ["Oidc:Clients:0:ClientId"] = TestClientId,
+            ["Oidc:Clients:0:RedirectUris:0"] = TestRedirectUri,
         };
 
         if (confirmationLifetime is { } lifetime)
@@ -99,6 +107,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (resendPause is { } pause)
         {
             configuration["Confirmation:ResendPause"] = pause.ToString();
+        }
+
+        if (authorizationCodeLifetime is { } codeLifetime)
+        {
+            configuration["Oidc:AuthorizationCodeLifetime"] = codeLifetime.ToString();
         }
 
         if (postgres)

@@ -1,20 +1,25 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Identity.Api.Authentication;
 using Identity.Api.Middleware;
 using Identity.Api.Problems;
+using Identity.Application.Authentication;
 using Identity.Application.Confirmation;
 using Identity.Application.Registration;
+using Identity.Infrastructure.Authentication;
 using Identity.Infrastructure.Configuration;
 using Identity.Infrastructure.Confirmation;
 using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Registration;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
+using OpenIddict.Abstractions;
 
 namespace Identity;
 
@@ -42,8 +47,12 @@ internal static class Program
         services.AddScoped<ResendConfirmation>();
         services.AddScoped<IEmailConfirmationStore, EmailConfirmationStore>();
         services.AddScoped<ConfirmEmailAccount>();
+        services.AddScoped<IAuthenticationStore, AuthenticationStore>();
+        services.AddScoped<SessionCookieEvents>();
 
         ConfigureDatabase(services, config, development);
+        ConfigureAuthentication(services, development);
+        ConfigureOidc(services, config, development);
         IDataProtectionBuilder protection = services.AddDataProtection();
         if (!development)
         {
@@ -100,6 +109,8 @@ internal static class Program
                     http.RequestAborted);
             }
         });
+        app.UseAuthentication();
+        app.UseAuthorization();
         app.MapControllers();
         if (development)
         {
@@ -126,6 +137,19 @@ internal static class Program
         services.AddOptions<DevelopmentMailboxOptions>()
             .BindConfiguration(DevelopmentMailboxOptions.SectionName)
             .ValidateOnStart();
+        services.AddOptions<OidcOptions>()
+            .BindConfiguration(OidcOptions.SectionName)
+            .Validate(options => OidcOptions.IsPublicOrigin(options.Issuer, development),
+                "Oidc:Issuer must be an absolute public origin (HTTPS outside Development).")
+            .Validate(options => options.AuthorizationCodeLifetime > TimeSpan.Zero,
+                "Oidc:AuthorizationCodeLifetime must be positive.")
+            .Validate(options => options.AccessTokenLifetime > TimeSpan.Zero,
+                "Oidc:AccessTokenLifetime must be positive.")
+            .Validate(options => options.SessionLifetime > TimeSpan.Zero,
+                "Oidc:SessionLifetime must be positive.")
+            .Validate(options => options.Clients.All(client => client.IsValid()),
+                "Each Oidc:Clients entry needs a client id and absolute redirect URIs.")
+            .ValidateOnStart();
         services.AddSingleton(sp => new RegistrationPolicy(
             sp.GetRequiredService<IOptions<RegistrationOptions>>().Value.Enabled));
         services.AddSingleton(sp =>
@@ -135,6 +159,84 @@ internal static class Program
                 ?? throw new InvalidOperationException("Confirmation:GatewayOrigin is required.");
             return new ConfirmationSettings(new Uri(origin), options.Lifetime, options.ResendPause);
         });
+    }
+
+    private static void ConfigureAuthentication(IServiceCollection services, bool development)
+    {
+        services.AddAntiforgery(options =>
+        {
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Lax;
+            options.Cookie.SecurePolicy = development ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+        });
+        services.AddAuthentication(options =>
+            {
+                options.DefaultScheme = IdentitySessionDefaults.Scheme;
+                options.DefaultAuthenticateScheme = IdentitySessionDefaults.Scheme;
+                options.DefaultChallengeScheme = IdentitySessionDefaults.Scheme;
+                options.DefaultSignInScheme = IdentitySessionDefaults.Scheme;
+            })
+            .AddCookie(IdentitySessionDefaults.Scheme, options =>
+            {
+                options.LoginPath = "/identity/login";
+                options.ReturnUrlParameter = "returnUrl";
+                options.Cookie.Name = "identity.session";
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SameSite = SameSiteMode.Lax;
+                options.Cookie.SecurePolicy = development ? CookieSecurePolicy.SameAsRequest : CookieSecurePolicy.Always;
+                options.SlidingExpiration = false;
+                options.EventsType = typeof(SessionCookieEvents);
+            });
+        services.AddOptions<CookieAuthenticationOptions>(IdentitySessionDefaults.Scheme)
+            .Configure<IOptions<OidcOptions>>((cookie, oidc) =>
+            {
+                cookie.ExpireTimeSpan = oidc.Value.SessionLifetime;
+                cookie.SlidingExpiration = false;
+            });
+    }
+
+    private static void ConfigureOidc(IServiceCollection services, IConfiguration config, bool development)
+    {
+        OidcOptions oidc = config.GetSection(OidcOptions.SectionName).Get<OidcOptions>() ?? new OidcOptions();
+        if (!OidcOptions.IsPublicOrigin(oidc.Issuer, development))
+        {
+            throw new InvalidOperationException(
+                "Oidc:Issuer must be an absolute public origin (HTTPS outside Development).");
+        }
+
+        services.AddOpenIddict()
+            .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<IdentityDatabase>())
+            .AddServer(options =>
+            {
+                options.SetIssuer(oidc.Issuer!);
+                options.SetAuthorizationEndpointUris("connect/authorize");
+                options.SetTokenEndpointUris("connect/token");
+                options.SetUserInfoEndpointUris("connect/userinfo");
+                options.AllowAuthorizationCodeFlow();
+                options.RequireProofKeyForCodeExchange();
+                options.RegisterScopes(OpenIddictConstants.Scopes.OpenId);
+                options.SetAuthorizationCodeLifetime(oidc.AuthorizationCodeLifetime);
+                options.SetAccessTokenLifetime(oidc.AccessTokenLifetime);
+                options.AddEphemeralEncryptionKey();
+                options.AddEphemeralSigningKey();
+                var aspnet = options.UseAspNetCore()
+                    .EnableAuthorizationEndpointPassthrough()
+                    .EnableUserInfoEndpointPassthrough();
+                if (development)
+                {
+                    // Locally Identity is reached over HTTP; production terminates HTTPS at the edge and between services.
+                    aspnet.DisableTransportSecurityRequirement();
+                }
+
+                options.AddEventHandler(AuthorizationCodeSessionHandler.Descriptor);
+                options.AddEventHandler(DiscoveryMetadataHandler.Descriptor);
+            })
+            .AddValidation(options =>
+            {
+                options.UseLocalServer();
+                options.UseAspNetCore();
+            });
+        services.AddHostedService<OpenIddictClientSeeder>();
     }
 
     private static void ConfigureDatabase(IServiceCollection services, IConfiguration config, bool development)

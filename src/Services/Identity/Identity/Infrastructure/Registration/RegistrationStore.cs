@@ -39,6 +39,11 @@ internal sealed class RegistrationStore(
                 LastRequestedAtUtc = issuedAtUtc,
                 Version = Guid.NewGuid(),
             });
+            database.AccountStates.Add(new AccountState
+            {
+                UserId = account.Id,
+                RevocationVersion = Guid.NewGuid(),
+            });
 
             // The account is saved by UserManager inside this transaction; the Outbox row and pause commit with it.
             await database.SaveChangesAsync(ct);

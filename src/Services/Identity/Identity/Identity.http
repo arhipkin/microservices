@@ -1,4 +1,13 @@
 @identityUrl = http://localhost:5081
+@gatewayUrl = http://localhost:5080
+@clientId = swagger-ui
+@redirectUri = http://localhost:5080/swagger/oauth2-redirect.html
+
+### OIDC Discovery (public issuer uses the Gateway address)
+GET {{identityUrl}}/.well-known/openid-configuration
+
+### Published JWKS
+GET {{identityUrl}}/.well-known/jwks
 
 ### Register a new account
 POST {{identityUrl}}/identity/register
