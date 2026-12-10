@@ -37,6 +37,9 @@ internal static class Program
         services.AddSingleton(TimeProvider.System);
         services.AddScoped<IRegistrationStore, RegistrationStore>();
         services.AddScoped<RegisterAccount>();
+        services.AddScoped<ConfirmationRequestFactory>();
+        services.AddScoped<IResendConfirmationStore, ResendConfirmationStore>();
+        services.AddScoped<ResendConfirmation>();
         services.AddScoped<IEmailConfirmationStore, EmailConfirmationStore>();
         services.AddScoped<ConfirmEmailAccount>();
 
@@ -118,6 +121,7 @@ internal static class Program
             .Validate(options => ConfirmationOptions.IsGatewayOrigin(options.GatewayOrigin, development),
                 "Confirmation:GatewayOrigin must be an absolute Gateway origin (HTTPS outside Development).")
             .Validate(options => options.Lifetime > TimeSpan.Zero, "Confirmation:Lifetime must be positive.")
+            .Validate(options => options.ResendPause >= TimeSpan.Zero, "Confirmation:ResendPause must not be negative.")
             .ValidateOnStart();
         services.AddOptions<DevelopmentMailboxOptions>()
             .BindConfiguration(DevelopmentMailboxOptions.SectionName)
@@ -129,7 +133,7 @@ internal static class Program
             ConfirmationOptions options = sp.GetRequiredService<IOptions<ConfirmationOptions>>().Value;
             string origin = options.GatewayOrigin
                 ?? throw new InvalidOperationException("Confirmation:GatewayOrigin is required.");
-            return new ConfirmationSettings(new Uri(origin), options.Lifetime);
+            return new ConfirmationSettings(new Uri(origin), options.Lifetime, options.ResendPause);
         });
     }
 

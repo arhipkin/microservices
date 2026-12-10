@@ -19,26 +19,44 @@ internal static class TestMailbox
 
     public static async Task<ConfirmationMail> WaitForMessageAsync(string directory, CancellationToken ct)
     {
+        IReadOnlyList<ConfirmationMail> messages = await WaitForMessagesAsync(directory, 1, ct);
+        return messages[0];
+    }
+
+    public static async Task<IReadOnlyList<ConfirmationMail>> WaitForMessagesAsync(
+        string directory, int count, CancellationToken ct)
+    {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
         while (true)
         {
-            string? file = Directory.Exists(directory)
-                ? Directory.EnumerateFiles(directory, "*.json").FirstOrDefault()
-                : null;
-            if (file is not null)
+            List<string> files = Directory.Exists(directory)
+                ? Directory.EnumerateFiles(directory, "*.json").ToList()
+                : [];
+            if (files.Count >= count)
             {
                 try
                 {
-                    return await DeserializeAsync(file, ct);
+                    var messages = new List<ConfirmationMail>(files.Count);
+                    foreach (string file in files)
+                    {
+                        messages.Add(await DeserializeAsync(file, ct));
+                    }
+
+                    return messages.OrderBy(message => message.ExpiresAtUtc).ThenBy(message => message.MessageId).ToList();
                 }
                 catch (IOException)
                 {
-                    // The dispatcher is still publishing the file.
+                    // The dispatcher is still publishing a file.
                 }
             }
 
             await timer.WaitForNextTickAsync(ct);
         }
+    }
+
+    public static int Count(string directory)
+    {
+        return Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.json").Count() : 0;
     }
 
     private static async Task<ConfirmationMail> DeserializeAsync(string file, CancellationToken ct)

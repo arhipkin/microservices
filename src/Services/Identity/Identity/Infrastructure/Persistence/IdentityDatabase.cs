@@ -10,6 +10,7 @@ internal abstract class IdentityDatabase(DbContextOptions options)
 {
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
     public DbSet<ConfirmationRequest> ConfirmationOutbox => Set<ConfirmationRequest>();
+    public DbSet<ConfirmationThrottle> ConfirmationThrottles => Set<ConfirmationThrottle>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -23,6 +24,12 @@ internal abstract class IdentityDatabase(DbContextOptions options)
             outbox.HasKey(request => request.MessageId);
             outbox.Property(request => request.RecipientEmail).HasMaxLength(254);
             outbox.HasIndex(request => new { request.DeliveredAtUtc, request.NextAttemptAtUtc });
+        });
+
+        builder.Entity<ConfirmationThrottle>(throttle =>
+        {
+            throttle.HasKey(state => state.UserId);
+            throttle.Property(state => state.Version).IsConcurrencyToken();
         });
     }
 }
