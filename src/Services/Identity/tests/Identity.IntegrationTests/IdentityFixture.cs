@@ -31,14 +31,14 @@ internal sealed class IdentityFixture : IAsyncDisposable
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
         TimeSpan? authorizationCodeLifetime = null, TimeSpan? sessionLifetime = null,
         TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null,
-        ISessionRevocationStore? revocationStore = null)
+        ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
-                lockoutDuration, revocationStore, ct);
+                lockoutDuration, revocationStore, redisConnectionString, ct);
             return fixture;
         }
         catch
@@ -83,7 +83,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? confirmationLifetime, TimeSpan? resendPause,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
-        int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore, CancellationToken ct)
+        int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
+        string? redisConnectionString, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -137,6 +138,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (lockoutDuration is { } duration)
         {
             configuration["Identity:Lockout:DefaultLockoutTimeSpan"] = duration.ToString();
+        }
+
+        if (redisConnectionString is not null)
+        {
+            configuration["SessionRevocation:RedisConnectionString"] = redisConnectionString;
         }
 
         if (postgres)

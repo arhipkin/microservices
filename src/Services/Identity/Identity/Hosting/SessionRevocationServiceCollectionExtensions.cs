@@ -32,8 +32,7 @@ internal static class SessionRevocationServiceCollectionExtensions
             return services;
         }
 
-        services.AddSingleton<IConnectionMultiplexer>(_ =>
-            ConnectionMultiplexer.Connect(BuildConnection(options.RedisConnectionString!)));
+        services.AddSingleton<IRedisConnection, RedisConnection>();
         services.AddSingleton<ISessionRevocationStore, RedisSessionRevocationStore>();
         return services;
     }
@@ -49,15 +48,5 @@ internal static class SessionRevocationServiceCollectionExtensions
         {
             return false;
         }
-    }
-
-    private static ConfigurationOptions BuildConnection(string connectionString)
-    {
-        ConfigurationOptions connection = ConfigurationOptions.Parse(connectionString);
-        connection.AbortOnConnectFail = false;
-        connection.ConnectTimeout = 2000;
-        connection.AsyncTimeout = 1000;
-        connection.SyncTimeout = 1000;
-        return connection;
     }
 }

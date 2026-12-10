@@ -942,6 +942,33 @@ public sealed class OidcLoginTests
     }
 
     [Fact]
+    public async Task SessionRevocation_UnreachableRedisFallsBackToDatabase()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct,
+            redisConnectionString: "127.0.0.1:1");
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        // A failed marker read falls back to the database and keeps the active session usable.
+        using HttpResponseMessage active = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, active.StatusCode);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+
+        // A failed marker write does not cancel the confirmed database end of the session.
+        using HttpResponseMessage revoked = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
     public async Task Authorization_CookieDoesNotProduceCodeWhenDatabaseUnavailable()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -979,10 +1006,13 @@ public sealed class OidcLoginTests
 
         reads.Armed = true;
         using HttpResponseMessage response = await TokenRequestAsync(fixture, code, verifier, ct);
+        string body = await response.Content.ReadAsStringAsync(ct);
 
-        Assert.False(response.IsSuccessStatusCode);
-        Assert.DoesNotContain("access_token", await response.Content.ReadAsStringAsync(ct),
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("access_token", body, StringComparison.OrdinalIgnoreCase);
+        using JsonDocument error = JsonDocument.Parse(body);
+        Assert.Equal("temporarily_unavailable", error.RootElement.GetProperty("error").GetString());
+        Assert.False(error.RootElement.TryGetProperty("code", out _));
     }
 
     private static async Task<Guid> SingleSessionIdAsync(IdentityFixture fixture, CancellationToken ct)

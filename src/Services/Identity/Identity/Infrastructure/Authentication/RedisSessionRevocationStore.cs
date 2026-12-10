@@ -1,13 +1,12 @@
 using Identity.Application.Authentication;
 using Identity.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
-using StackExchange.Redis;
 
 namespace Identity.Infrastructure.Authentication;
 
 /// <summary>Caches confirmed session revocation markers in Redis; the database remains authoritative.</summary>
 internal sealed class RedisSessionRevocationStore(
-    IConnectionMultiplexer connection,
+    IRedisConnection connection,
     IOptions<SessionRevocationOptions> options,
     ILogger<RedisSessionRevocationStore> logger) : ISessionRevocationStore
 {
@@ -18,7 +17,7 @@ internal sealed class RedisSessionRevocationStore(
     {
         try
         {
-            await connection.GetDatabase().StringSetAsync(Key(sessionId), MarkerValue, options.Value.MarkerLifetime);
+            await connection.StringSetAsync(Key(sessionId), MarkerValue, options.Value.MarkerLifetime, ct);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -31,7 +30,7 @@ internal sealed class RedisSessionRevocationStore(
     {
         try
         {
-            return await connection.GetDatabase().KeyExistsAsync(Key(sessionId));
+            return await connection.KeyExistsAsync(Key(sessionId), ct);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
