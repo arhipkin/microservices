@@ -69,7 +69,7 @@ public sealed class RegistrationTests
         Assert.Equal(traceId, storedTrace.TraceId.ToHexString());
         Assert.Equal("vendor=value", storedTrace.TraceState);
 
-        ConfirmationMail mail = await ReadMailAsync(fixture.MailboxDirectory, outbox.MessageId, ct);
+        ConfirmationMail mail = await TestMailbox.ReadAsync(fixture.MailboxDirectory, outbox.MessageId, ct);
         Assert.Equal(Email, mail.RecipientEmail);
         Assert.Equal(outbox.ConfirmationUrl, mail.ConfirmationUrl);
         Assert.Equal(outbox.ExpiresAtUtc, mail.ExpiresAtUtc);
@@ -222,20 +222,6 @@ public sealed class RegistrationTests
     private static Task<HttpResponseMessage> RegisterAsync(IdentityFixture fixture, string email, string password, CancellationToken ct)
     {
         return fixture.Client.PostAsJsonAsync(RegistrationPath, new { email, password }, ct);
-    }
-
-    private static async Task<ConfirmationMail> ReadMailAsync(string directory, Guid id, CancellationToken ct)
-    {
-        string file = Path.Combine(directory, $"{id:D}.json");
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(50));
-        while (!File.Exists(file))
-        {
-            await timer.WaitForNextTickAsync(ct);
-        }
-
-        await using FileStream stream = File.OpenRead(file);
-        ConfirmationMail? mail = await JsonSerializer.DeserializeAsync<ConfirmationMail>(stream, JsonSerializerOptions.Web, ct);
-        return Assert.IsType<ConfirmationMail>(mail);
     }
 
     private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string code,

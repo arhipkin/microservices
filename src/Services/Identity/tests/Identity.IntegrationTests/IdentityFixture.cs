@@ -22,12 +22,13 @@ internal sealed class IdentityFixture : IAsyncDisposable
     public string MailboxDirectory => Path.Combine(_directory.FullName, "mailbox");
 
     public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
-        IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false)
+        IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
+        TimeSpan? confirmationLifetime = null)
     {
         var fixture = new IdentityFixture();
         try
         {
-            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, ct);
+            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, ct);
             return fixture;
         }
         catch
@@ -40,6 +41,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
     public AsyncServiceScope CreateScope()
     {
         return (_app ?? throw new InvalidOperationException("Host is not running.")).Services.CreateAsyncScope();
+    }
+
+    public HttpClient CreateClient()
+    {
+        return (_app ?? throw new InvalidOperationException("Host is not running.")).GetTestClient();
     }
 
     public async ValueTask DisposeAsync()
@@ -63,7 +69,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
         _directory.Delete(recursive: true);
     }
 
-    private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable, CancellationToken ct)
+    private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable,
+        TimeSpan? confirmationLifetime, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -80,6 +87,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
             ["Database:Provider"] = postgres ? "PostgreSql" : "Sqlite",
             ["DevelopmentMailbox:Directory"] = MailboxDirectory,
         };
+
+        if (confirmationLifetime is { } lifetime)
+        {
+            configuration["Confirmation:Lifetime"] = lifetime.ToString();
+        }
 
         if (postgres)
         {
