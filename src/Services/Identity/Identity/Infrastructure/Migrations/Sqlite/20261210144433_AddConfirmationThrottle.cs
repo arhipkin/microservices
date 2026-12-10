@@ -22,6 +22,14 @@ namespace Identity.Infrastructure.Migrations.Sqlite
                 {
                     table.PrimaryKey("PK_ConfirmationThrottles", x => x.UserId);
                 });
+
+            // The older schema did not retain a stable request timestamp. Start one pause at the upgrade.
+            migrationBuilder.Sql("""
+                INSERT INTO "ConfirmationThrottles" ("UserId", "LastRequestedAtUtc", "Version")
+                SELECT "Id", strftime('%Y-%m-%d %H:%M:%f', 'now'), '00000000-0000-0000-0000-000000000000'
+                FROM "AspNetUsers"
+                WHERE NOT "EmailConfirmed";
+                """);
         }
 
         /// <inheritdoc />

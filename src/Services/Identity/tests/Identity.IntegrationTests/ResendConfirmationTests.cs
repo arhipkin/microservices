@@ -9,6 +9,8 @@ using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -54,6 +56,104 @@ public sealed class ResendConfirmationTests
         await using AsyncServiceScope scope = fixture.CreateScope();
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         Assert.Equal(expectedOutbox, await database.ConfirmationOutbox.CountAsync(ct));
+    }
+
+    [Fact]
+    public async Task Resend_AfterUpgrade_HonorsPauseForExistingPendingAccount()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, resendPause: TimeSpan.FromHours(1),
+            initializeDatabase: async (services, token) =>
+            {
+                IdentityDatabase database = services.GetRequiredService<IdentityDatabase>();
+                IMigrator migrator = database.GetService<IMigrator>();
+                await migrator.MigrateAsync("InitialIdentity", token);
+
+                var account = new IdentityUser(Email) { Email = Email };
+                var users = services.GetRequiredService<UserManager<IdentityUser>>();
+                Assert.True((await users.CreateAsync(account, Password)).Succeeded);
+                DateTime now = DateTime.UtcNow;
+                database.ConfirmationOutbox.Add(new ConfirmationRequest
+                {
+                    MessageId = Guid.NewGuid(),
+                    RecipientEmail = Email,
+                    ConfirmationUrl = "https://gateway.example/identity/confirm-email",
+                    ExpiresAtUtc = now.AddDays(1),
+                    NextAttemptAtUtc = now,
+                });
+                await database.SaveChangesAsync(token);
+                await migrator.MigrateAsync(cancellationToken: token);
+            });
+
+        using HttpResponseMessage response = await ResendAsync(fixture, Email, ct);
+        await AssertNeutralAsync(response, ct);
+        Assert.Equal(1, await CountOutboxAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task Resend_ConfirmationCommitsBeforeQueueing_ReturnsNeutralWithoutNewMessage()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        var gate = new ResendReadGate();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: gate, resendPause: TimeSpan.Zero);
+        using HttpResponseMessage registration = await RegisterAsync(fixture, Email, Password, ct);
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        ConfirmationMail first = await TestMailbox.WaitForMessageAsync(fixture.MailboxDirectory, ct);
+
+        gate.Arm(1);
+        Task<HttpResponseMessage> resend = ResendAsync(fixture, Email, ct);
+        try
+        {
+            await gate.Arrived.WaitAsync(ct);
+            using HttpResponseMessage confirmation = await fixture.Client.GetAsync(new Uri(first.ConfirmationUrl).PathAndQuery, ct);
+            await AssertHtmlAsync(confirmation, HttpStatusCode.OK, ConfirmedMessage, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using HttpResponseMessage response = await resend;
+        await AssertNeutralAsync(response, ct);
+        Assert.Equal(1, await CountOutboxAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task Resend_ConcurrentRequests_QueueExactlyOneNewMessage()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        var gate = new ResendReadGate();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: gate, resendPause: TimeSpan.FromHours(1));
+        using HttpResponseMessage registration = await RegisterAsync(fixture, Email, Password, ct);
+        Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
+        await using (AsyncServiceScope scope = fixture.CreateScope())
+        {
+            IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+            DateTime past = DateTime.UtcNow.AddHours(-2);
+            await database.ConfirmationThrottles.ExecuteUpdateAsync(row => row.SetProperty(x => x.LastRequestedAtUtc, past), ct);
+        }
+
+        gate.Arm(2);
+        using HttpClient fromAnotherBrowser = fixture.CreateClient();
+        Task<HttpResponseMessage> first = ResendAsync(fixture, Email, ct);
+        Task<HttpResponseMessage> second = fromAnotherBrowser.PostAsJsonAsync(ResendPath, new { email = Email }, ct);
+        try
+        {
+            await gate.Arrived.WaitAsync(ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using HttpResponseMessage firstResponse = await first;
+        using HttpResponseMessage secondResponse = await second;
+        await AssertNeutralAsync(firstResponse, ct);
+        await AssertNeutralAsync(secondResponse, ct);
+        Assert.Equal(2, await CountOutboxAsync(fixture, ct));
     }
 
     [Fact]
@@ -218,6 +318,13 @@ public sealed class ResendConfirmationTests
         return throttle.LastRequestedAtUtc;
     }
 
+    private static async Task<int> CountOutboxAsync(IdentityFixture fixture, CancellationToken ct)
+    {
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        return await database.ConfirmationOutbox.CountAsync(ct);
+    }
+
     private static async Task AssertNeutralAsync(HttpResponseMessage response, CancellationToken ct)
     {
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -241,6 +348,34 @@ public sealed class ResendConfirmationTests
         Assert.Equal(status, response.StatusCode);
         Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
         Assert.Contains(message, await response.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+    }
+
+    private sealed class ResendReadGate : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource _arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _remaining;
+
+        public Task Arrived => _arrived.Task;
+        public void Arm(int count) => Volatile.Write(ref _remaining, count);
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.Contains("\"ConfirmationThrottles\"", StringComparison.Ordinal) &&
+                command.CommandText.StartsWith("SELECT", StringComparison.Ordinal) && Volatile.Read(ref _remaining) > 0)
+            {
+                if (Interlocked.Decrement(ref _remaining) == 0)
+                {
+                    _arrived.TrySetResult();
+                }
+
+                await _release.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     private sealed class FailCommit : DbTransactionInterceptor

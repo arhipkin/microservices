@@ -22,6 +22,14 @@ namespace Identity.Infrastructure.Migrations.PostgreSql
                 {
                     table.PrimaryKey("PK_ConfirmationThrottles", x => x.UserId);
                 });
+
+            // The older schema did not retain a stable request timestamp. Start one pause at the upgrade.
+            migrationBuilder.Sql("""
+                INSERT INTO "ConfirmationThrottles" ("UserId", "LastRequestedAtUtc", "Version")
+                SELECT "Id", statement_timestamp(), '00000000-0000-0000-0000-000000000000'
+                FROM "AspNetUsers"
+                WHERE NOT "EmailConfirmed";
+                """);
         }
 
         /// <inheritdoc />

@@ -23,12 +23,14 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
     public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
         IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
-        TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null)
+        TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null,
+        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null)
     {
         var fixture = new IdentityFixture();
         try
         {
-            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause, ct);
+            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
+                initializeDatabase, ct);
             return fixture;
         }
         catch
@@ -70,7 +72,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
     }
 
     private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable,
-        TimeSpan? confirmationLifetime, TimeSpan? resendPause, CancellationToken ct)
+        TimeSpan? confirmationLifetime, TimeSpan? resendPause,
+        Func<IServiceProvider, CancellationToken, Task>? initializeDatabase, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -149,8 +152,15 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (!unavailable)
         {
             await using AsyncServiceScope scope = CreateScope();
-            IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-            await database.Database.MigrateAsync(ct);
+            if (initializeDatabase is not null)
+            {
+                await initializeDatabase(scope.ServiceProvider, ct);
+            }
+            else
+            {
+                IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+                await database.Database.MigrateAsync(ct);
+            }
         }
 
         await _app.StartAsync(ct);

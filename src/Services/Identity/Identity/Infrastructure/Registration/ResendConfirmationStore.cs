@@ -1,9 +1,8 @@
+using System.Data;
 using Identity.Application.Registration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 
 namespace Identity.Infrastructure.Registration;
 
@@ -20,21 +19,41 @@ internal sealed class ResendConfirmationStore(
     {
         try
         {
-            await using var transaction = await database.Database.BeginTransactionAsync(ct);
             IdentityUser? account = await users.FindByEmailAsync(email);
             if (account is null || account.EmailConfirmed)
             {
-                // Unknown and already confirmed addresses are answered without any write.
+                return ResendConfirmationResult.Neutral;
+            }
+
+            DateTime? lastRequestedAtUtc = await database.ConfirmationThrottles
+                .Where(row => row.UserId == account.Id)
+                .Select(row => (DateTime?)row.LastRequestedAtUtc)
+                .SingleOrDefaultAsync(ct);
+            if (IsWithinPause(lastRequestedAtUtc, clock.GetUtcNow().UtcDateTime))
+            {
+                return ResendConfirmationResult.Neutral;
+            }
+
+            await using var transaction = await database.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+
+            // Recheck eligibility and hold the user row until commit, serializing this operation
+            // with email confirmation and other resends for the same account without changing its status.
+            int pending = await database.Users
+                .Where(user => user.Id == account.Id && !user.EmailConfirmed && user.NormalizedEmail == account.NormalizedEmail)
+                .ExecuteUpdateAsync(update => update.SetProperty(user => user.EmailConfirmed, false), ct);
+            if (pending == 0)
+            {
                 return ResendConfirmationResult.Neutral;
             }
 
             DateTime issuedAtUtc = clock.GetUtcNow().UtcDateTime;
             ConfirmationThrottle? throttle = await database.ConfirmationThrottles.FindAsync([account.Id], ct);
-            if (throttle is not null && issuedAtUtc - throttle.LastRequestedAtUtc < confirmation.ResendPause)
+            if (IsWithinPause(throttle?.LastRequestedAtUtc, issuedAtUtc))
             {
                 return ResendConfirmationResult.Neutral;
             }
 
+            await database.Entry(account).ReloadAsync(ct);
             ConfirmationRequest request = await requests.CreateAsync(
                 account, account.Email ?? email, issuedAtUtc, correlation);
             database.ConfirmationOutbox.Add(request);
@@ -58,15 +77,6 @@ internal sealed class ResendConfirmationStore(
             await transaction.CommitAsync(ct);
             return ResendConfirmationResult.Neutral;
         }
-        catch (DbUpdateConcurrencyException)
-        {
-            // Another concurrent request already advanced the pause; that request owns the new message.
-            return ResendConfirmationResult.Neutral;
-        }
-        catch (DbUpdateException exception) when (IsDuplicateThrottle(exception.InnerException))
-        {
-            return ResendConfirmationResult.Neutral;
-        }
         catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))
         {
             logger.LogWarning("Identity database was unavailable while resending the confirmation message.");
@@ -74,15 +84,8 @@ internal sealed class ResendConfirmationStore(
         }
     }
 
-    private static bool IsDuplicateThrottle(Exception? exception)
+    private bool IsWithinPause(DateTime? lastRequestedAtUtc, DateTime nowUtc)
     {
-        return exception switch
-        {
-            PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
-                when postgres.ConstraintName?.Contains("ConfirmationThrottle", StringComparison.Ordinal) == true => true,
-            SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                when sqlite.Message.Contains("ConfirmationThrottle", StringComparison.Ordinal) => true,
-            _ => false,
-        };
+        return lastRequestedAtUtc is { } lastRequested && nowUtc - lastRequested < confirmation.ResendPause;
     }
 }
