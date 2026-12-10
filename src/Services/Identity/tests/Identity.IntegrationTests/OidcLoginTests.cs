@@ -185,6 +185,113 @@ public sealed class OidcLoginTests
     }
 
     [Fact]
+    public async Task Login_BelowFailedAttemptThresholdAllowsCorrectPassword()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, failedLoginLimit: 2);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier())), ct: ct);
+        using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+        (string token, string flow) = await ReadLoginFormAsync(form, ct);
+
+        using var failed = await SubmitLoginAsync(fixture, jar, token, flow, OtherPassword, ct);
+        Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+        Assert.Contains(RejectedMessage, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using var accepted = await SubmitLoginAsync(fixture, jar, token, flow, Password, ct);
+        Assert.Equal(HttpStatusCode.Found, accepted.StatusCode);
+        Assert.Equal(1, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
+    public async Task Login_LockoutIsScopedToTheFailingAccount()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        const string otherEmail = "other@example.org";
+        const string otherPassword = "OtherUser3!";
+        await using var fixture = await IdentityFixture.CreateAsync(ct, failedLoginLimit: 2);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        IdentityUser other = await CreateAccountAsync(fixture, otherEmail, otherPassword, confirmed: true, ct);
+        var jar = new CookieJar();
+        using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier())), ct: ct);
+        using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+        (string token, string flow) = await ReadLoginFormAsync(form, ct);
+
+        foreach (string password in new[] { OtherPassword, OtherPassword })
+        {
+            using var failed = await SubmitLoginAsync(fixture, jar, token, flow, Email, password, ct);
+            Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+            Assert.Contains(RejectedMessage, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        }
+
+        using var locked = await SubmitLoginAsync(fixture, jar, token, flow, Email, Password, ct);
+        Assert.Equal(HttpStatusCode.OK, locked.StatusCode);
+        Assert.Contains(RejectedMessage, await locked.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using var otherLogin = await SubmitLoginAsync(fixture, jar, token, flow, otherEmail, otherPassword, ct);
+        Assert.Equal(HttpStatusCode.Found, otherLogin.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
+        Assert.Equal(other.Id, session.UserId);
+    }
+
+    [Fact]
+    public async Task Login_LockoutExpiresAndKeepsAdministrativeBlockState()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        TimeSpan lockoutDuration = TimeSpan.FromMinutes(1);
+        await using var fixture = await IdentityFixture.CreateAsync(ct, failedLoginLimit: 2,
+            lockoutDuration: lockoutDuration);
+        IdentityUser account = await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        Guid revocationVersion = await SeedAccountStateAsync(fixture, account.Id, ct);
+        var jar = new CookieJar();
+        using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier())), ct: ct);
+        using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+        (string token, string flow) = await ReadLoginFormAsync(form, ct);
+
+        DateTimeOffset attemptsStartedAt = DateTimeOffset.UtcNow;
+        foreach (string password in new[] { OtherPassword, OtherPassword })
+        {
+            using var failed = await SubmitLoginAsync(fixture, jar, token, flow, password, ct);
+            Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+            Assert.Contains(RejectedMessage, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        }
+        DateTimeOffset attemptsFinishedAt = DateTimeOffset.UtcNow;
+
+        using var whileLocked = await SubmitLoginAsync(fixture, jar, token, flow, Password, ct);
+        Assert.Equal(HttpStatusCode.OK, whileLocked.StatusCode);
+        Assert.Contains(RejectedMessage, await whileLocked.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.Equal(0, await CountSessionsAsync(fixture, ct));
+        await AssertAccountStateAsync(fixture, account.Id, blocked: false, revocationVersion, ct);
+
+        await using (AsyncServiceScope scope = fixture.CreateScope())
+        {
+            IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+            IdentityUser locked = await database.Users.SingleAsync(user => user.Id == account.Id, ct);
+            DateTimeOffset? lockoutEnd = locked.LockoutEnd;
+            Assert.NotNull(lockoutEnd);
+            DateTimeOffset lockoutSetAt = lockoutEnd.Value.Subtract(lockoutDuration);
+            Assert.InRange(lockoutSetAt, attemptsStartedAt.AddSeconds(-1), attemptsFinishedAt.AddSeconds(1));
+            locked.LockoutEnd = DateTimeOffset.UtcNow.AddSeconds(-1);
+            await database.SaveChangesAsync(ct);
+        }
+
+        using var recovered = await SubmitLoginAsync(fixture, jar, token, flow, Password, ct);
+        Assert.Equal(HttpStatusCode.Found, recovered.StatusCode);
+        Assert.Equal(1, await CountSessionsAsync(fixture, ct));
+        await AssertAccountStateAsync(fixture, account.Id, blocked: false, revocationVersion, ct);
+    }
+
+    [Fact]
     public async Task AuthorizationCodeFlow_LimitsAccessTokenLifetimeToSessionExpiry()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -553,13 +660,20 @@ public sealed class OidcLoginTests
         return fixture.Client.PostAsync(TokenPath, new FormUrlEncodedContent(form), ct);
     }
 
-    private static async Task<HttpResponseMessage> SubmitLoginAsync(
+    private static Task<HttpResponseMessage> SubmitLoginAsync(
         IdentityFixture fixture, CookieJar jar, string token, string returnUrl, string password, CancellationToken ct)
+    {
+        return SubmitLoginAsync(fixture, jar, token, returnUrl, Email, password, ct);
+    }
+
+    private static async Task<HttpResponseMessage> SubmitLoginAsync(
+        IdentityFixture fixture, CookieJar jar, string token, string returnUrl, string email, string password,
+        CancellationToken ct)
     {
         using var content = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
-            ["Email"] = Email,
+            ["Email"] = email,
             ["Password"] = password,
             ["Flow"] = returnUrl,
         });
@@ -613,6 +727,28 @@ public sealed class OidcLoginTests
         Assert.True(created.Succeeded, string.Join("; ", created.Errors.Select(error => error.Code)));
         ct.ThrowIfCancellationRequested();
         return account;
+    }
+
+    private static async Task<Guid> SeedAccountStateAsync(
+        IdentityFixture fixture, string userId, CancellationToken ct)
+    {
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        var state = new AccountState { UserId = userId, RevocationVersion = Guid.NewGuid() };
+        database.AccountStates.Add(state);
+        await database.SaveChangesAsync(ct);
+        return state.RevocationVersion;
+    }
+
+    private static async Task AssertAccountStateAsync(
+        IdentityFixture fixture, string userId, bool blocked, Guid revocationVersion, CancellationToken ct)
+    {
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        AccountState state = await database.AccountStates.AsNoTracking()
+            .SingleAsync(item => item.UserId == userId, ct);
+        Assert.Equal(blocked, state.IsBlocked);
+        Assert.Equal(revocationVersion, state.RevocationVersion);
     }
 
     private static async Task BumpRevocationVersionAsync(
