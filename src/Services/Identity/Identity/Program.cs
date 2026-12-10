@@ -28,6 +28,7 @@ internal static class Program
         WebApplication app = builder.Build();
         app.UseMiddleware<RequestCorrelationMiddleware>();
         app.UseExceptionHandler();
+        app.UseMiddleware<OidcDependencyFailureMiddleware>();
         app.UseStatusCodePages(async context =>
         {
             HttpContext http = context.HttpContext;

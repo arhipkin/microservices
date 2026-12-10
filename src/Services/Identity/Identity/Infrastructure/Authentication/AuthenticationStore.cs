@@ -12,6 +12,7 @@ internal sealed class AuthenticationStore(
     IdentityDatabase database,
     UserManager<IdentityUser> users,
     SignInManager<IdentityUser> signIn,
+    ISessionRevocationStore revocations,
     IOptions<OidcOptions> oidc,
     TimeProvider clock,
     ILogger<AuthenticationStore> logger) : IAuthenticationStore
@@ -75,6 +76,13 @@ internal sealed class AuthenticationStore(
     public async Task<SessionValidationResult> ValidateSessionAsync(
         Guid sessionId, Guid expectedRevocationVersion, CancellationToken ct)
     {
+        // A confirmed marker rejects the session without touching the database. A miss or a
+        // Redis failure falls through to the database, which is the source of truth.
+        if (await revocations.IsRevokedAsync(sessionId, ct))
+        {
+            return new(SessionValidationStatus.Revoked);
+        }
+
         try
         {
             DateTime nowUtc = clock.GetUtcNow().UtcDateTime;
@@ -137,7 +145,10 @@ internal sealed class AuthenticationStore(
                 await database.SaveChangesAsync(ct);
             }
 
+            // The marker is best effort and only written after the database confirms the end of
+            // the session. A Redis failure is logged but never turns a confirmed logout into an error.
             await transaction.CommitAsync(ct);
+            await revocations.MarkRevokedAsync(sessionId, ct);
             return new LogoutResult(LogoutStatus.Succeeded);
         }
         catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))

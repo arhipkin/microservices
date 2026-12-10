@@ -1,9 +1,11 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Identity.Application.Authentication;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
@@ -793,6 +795,233 @@ public sealed class OidcLoginTests
         Assert.False(await database.LoginAudits.AnyAsync(item => item.Action == "logout", ct));
     }
 
+    [Fact]
+    public async Task Logout_ConfirmedDatabaseEndWritesRevocationMarker()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        _ = await ExchangeAsync(fixture, code, verifier, ct);
+        Guid sessionId = await SingleSessionIdAsync(fixture, ct);
+        Assert.False(revocations.Contains(sessionId));
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        Assert.True(revocations.Contains(sessionId));
+    }
+
+    [Fact]
+    public async Task Logout_RedisWriteFailureStillSucceedsAndDatabaseRejectsSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore { FailWrites = true };
+        await using var fixture = await IdentityFixture.CreateAsync(ct, revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+        Guid sessionId = await SingleSessionIdAsync(fixture, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+        Assert.Contains("Вы вышли", await logout.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+        Assert.False(revocations.Contains(sessionId));
+
+        // A lost marker never restores access: the database records the confirmed end.
+        using HttpResponseMessage revoked = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        Assert.NotNull((await database.IdentitySessions.SingleAsync(ct)).EndedAtUtc);
+    }
+
+    [Fact]
+    public async Task Logout_DatabaseFailureWritesNoRevocationMarker()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        var failure = new FailLogoutWrite();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: failure,
+            revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+        Guid sessionId = await SingleSessionIdAsync(fixture, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+
+        failure.Armed = true;
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, logout.StatusCode);
+        Assert.False(revocations.Contains(sessionId));
+
+        using HttpResponseMessage stillActive = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, stillActive.StatusCode);
+    }
+
+    [Fact]
+    public async Task UserInfo_RevocationMarkerReturnsUnauthorizedWhenDatabaseUnavailable()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        var reads = new FailDatabaseReads();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: reads,
+            revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+        Guid sessionId = await SingleSessionIdAsync(fixture, ct);
+
+        revocations.Mark(sessionId);
+        reads.Armed = true;
+        using HttpResponseMessage response = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(string.Empty, await response.Content.ReadAsStringAsync(ct));
+    }
+
+    [Fact]
+    public async Task UserInfo_NoMarkerAndDatabaseUnavailableReturnsServiceUnavailableWithoutData()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        var reads = new FailDatabaseReads();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: reads,
+            revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        reads.Armed = true;
+        using HttpResponseMessage response = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("sub", await response.Content.ReadAsStringAsync(ct), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task UserInfo_RedisMissFallsBackToDatabaseForActiveSession()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore { FailReads = true };
+        await using var fixture = await IdentityFixture.CreateAsync(ct, revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        using HttpResponseMessage response = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task SessionRevocation_UnreachableRedisFallsBackToDatabase()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct,
+            redisConnectionString: "127.0.0.1:1");
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        // A failed marker read falls back to the database and keeps the active session usable.
+        using HttpResponseMessage active = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.OK, active.StatusCode);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+
+        // A failed marker write does not cancel the confirmed database end of the session.
+        using HttpResponseMessage revoked = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
+    public async Task Authorization_CookieDoesNotProduceCodeWhenDatabaseUnavailable()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        var reads = new FailDatabaseReads();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: reads,
+            revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        _ = await SignInAndGetCodeAsync(fixture, jar, "state-1", "nonce-1", verifier, ct);
+
+        reads.Armed = true;
+        using HttpResponseMessage response = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state-2", "nonce-2", Challenge(CreateVerifier())), ct: ct);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Null(response.Headers.Location);
+    }
+
+    [Fact]
+    public async Task TokenExchange_DoesNotIssueTokensWhenDatabaseUnavailable()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        var revocations = new ControllableRevocationStore();
+        var reads = new FailDatabaseReads();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: reads,
+            revocationStore: revocations);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+
+        reads.Armed = true;
+        using HttpResponseMessage response = await TokenRequestAsync(fixture, code, verifier, ct);
+        string body = await response.Content.ReadAsStringAsync(ct);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("access_token", body, StringComparison.OrdinalIgnoreCase);
+        using JsonDocument error = JsonDocument.Parse(body);
+        Assert.Equal("temporarily_unavailable", error.RootElement.GetProperty("error").GetString());
+        Assert.False(error.RootElement.TryGetProperty("code", out _));
+    }
+
+    private static async Task<Guid> SingleSessionIdAsync(IdentityFixture fixture, CancellationToken ct)
+    {
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        return await database.IdentitySessions.AsNoTracking().Select(session => session.Id).SingleAsync(ct);
+    }
+
     private static async Task<string> SignInAndGetCodeAsync(
         IdentityFixture fixture, CookieJar jar, string state, string nonce, string verifier, CancellationToken ct)
     {
@@ -1045,6 +1274,61 @@ public sealed class OidcLoginTests
         string[] parts = token.Split('.');
         Assert.Equal(3, parts.Length);
         return JsonDocument.Parse(WebEncoders.Base64UrlDecode(parts[1]));
+    }
+
+    private sealed class ControllableRevocationStore : ISessionRevocationStore
+    {
+        private readonly HashSet<Guid> _markers = [];
+
+        public bool FailWrites { get; init; }
+        public bool FailReads { get; init; }
+
+        public Task MarkRevokedAsync(Guid sessionId, CancellationToken ct)
+        {
+            if (!FailWrites)
+            {
+                _markers.Add(sessionId);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> IsRevokedAsync(Guid sessionId, CancellationToken ct)
+        {
+            return Task.FromResult(!FailReads && _markers.Contains(sessionId));
+        }
+
+        public void Mark(Guid sessionId) => _markers.Add(sessionId);
+
+        public bool Contains(Guid sessionId) => _markers.Contains(sessionId);
+    }
+
+    private sealed class FailDatabaseReads : DbCommandInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            ThrowIfArmed();
+            return ValueTask.FromResult(result);
+        }
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            ThrowIfArmed();
+            return result;
+        }
+
+        private void ThrowIfArmed()
+        {
+            if (Armed)
+            {
+                throw new TransientAvailabilityException();
+            }
+        }
     }
 
     private sealed class FailLogoutWrite : SaveChangesInterceptor

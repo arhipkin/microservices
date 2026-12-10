@@ -1,3 +1,4 @@
+using Identity.Application.Authentication;
 using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
@@ -29,14 +30,15 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? confirmationLifetime = null, TimeSpan? resendPause = null,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
         TimeSpan? authorizationCodeLifetime = null, TimeSpan? sessionLifetime = null,
-        TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null)
+        TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null,
+        ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
-                lockoutDuration, ct);
+                lockoutDuration, revocationStore, redisConnectionString, ct);
             return fixture;
         }
         catch
@@ -81,7 +83,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? confirmationLifetime, TimeSpan? resendPause,
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
-        int? failedLoginLimit, TimeSpan? lockoutDuration, CancellationToken ct)
+        int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
+        string? redisConnectionString, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -137,6 +140,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
             configuration["Identity:Lockout:DefaultLockoutTimeSpan"] = duration.ToString();
         }
 
+        if (redisConnectionString is not null)
+        {
+            configuration["SessionRevocation:RedisConnectionString"] = redisConnectionString;
+        }
+
         if (postgres)
         {
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"))
@@ -182,6 +190,13 @@ internal sealed class IdentityFixture : IAsyncDisposable
         {
             // Program uses TryAdd for the real local adapter so the fixture can fail its boundary.
             builder.Services.TryAddSingleton(mailbox);
+        }
+
+        if (revocationStore is not null)
+        {
+            // AddSessionRevocation skips registration when the port already exists, so the
+            // controllable store supplied by a test wins over the configured adapter.
+            builder.Services.AddSingleton(revocationStore);
         }
 
         _app = Program.BuildApp(builder);
