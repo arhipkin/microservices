@@ -718,6 +718,50 @@ public sealed class OidcLoginTests
     }
 
     [Fact]
+    public async Task Logout_RepeatWithoutNewLoginSucceedsWithinWindowAndAuditsOnce()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        string verifier = CreateVerifier();
+        string code = await SignInAndGetCodeAsync(fixture, jar, "state", "nonce", verifier, ct);
+        TokenResponse tokens = await ExchangeAsync(fixture, code, verifier, ct);
+
+        using HttpResponseMessage form = await SendAsync(fixture, jar, HttpMethod.Get, LogoutPath, ct: ct);
+        (string requestToken, string sessionToken) = await ReadLogoutFormAsync(form, ct);
+
+        // A dropped response leaves the browser still holding the original cookies.
+        string lostResponseCookie = jar.HeaderValue;
+
+        using HttpResponseMessage logout = await SubmitLogoutAsync(fixture, jar, requestToken, sessionToken, ct);
+        Assert.Equal(HttpStatusCode.OK, logout.StatusCode);
+
+        using var repeatRequest = new HttpRequestMessage(HttpMethod.Post, LogoutPath)
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["Session"] = sessionToken,
+                ["__RequestVerificationToken"] = requestToken,
+            }),
+        };
+        repeatRequest.Headers.TryAddWithoutValidation("Cookie", lostResponseCookie);
+        using HttpResponseMessage repeated = await fixture.Client.SendAsync(repeatRequest, ct);
+        Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
+        Assert.Contains("Вы вышли", await repeated.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using HttpResponseMessage revoked = await GetUserInfoAsync(fixture, jar, tokens.AccessToken!, ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+
+        await using AsyncServiceScope scope = fixture.CreateScope();
+        IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
+        Assert.NotNull(session.EndedAtUtc);
+        Assert.Equal(1, await database.LoginAudits.CountAsync(item => item.Action == "logout", ct));
+    }
+
+    [Fact]
     public async Task Logout_DatabaseFailureReportsNoSuccessAndKeepsSession()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));

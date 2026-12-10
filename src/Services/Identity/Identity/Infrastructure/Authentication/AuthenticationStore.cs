@@ -112,24 +112,32 @@ internal sealed class AuthenticationStore(
         try
         {
             DateTime nowUtc = clock.GetUtcNow().UtcDateTime;
+            await using var transaction = await database.Database.BeginTransactionAsync(ct);
+
             IdentitySession? session = await database.IdentitySessions
+                .AsNoTracking()
                 .SingleOrDefaultAsync(item => item.Id == sessionId, ct);
             if (session is null)
             {
                 AddAudit(LogoutAction, Failed, actorId: null, targetId: null, correlation, nowUtc);
                 await database.SaveChangesAsync(ct);
+                await transaction.CommitAsync(ct);
                 return new LogoutResult(LogoutStatus.Rejected);
             }
 
-            // An already ended session is the expected outcome of a repeated logout request;
-            // the read above already confirms it, so no new change or audit entry is needed.
-            if (session.EndedAtUtc is null)
+            // A conditional update makes ending the session atomic: concurrent repeat
+            // requests can read the session as active, but only the request that actually
+            // transitions EndedAtUtc from null records the success audit.
+            int ended = await database.IdentitySessions
+                .Where(item => item.Id == sessionId && item.EndedAtUtc == null)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.EndedAtUtc, nowUtc), ct);
+            if (ended == 1)
             {
-                session.EndedAtUtc = nowUtc;
                 AddAudit(LogoutAction, Succeeded, session.UserId, session.UserId, correlation, nowUtc);
                 await database.SaveChangesAsync(ct);
             }
 
+            await transaction.CommitAsync(ct);
             return new LogoutResult(LogoutStatus.Succeeded);
         }
         catch (Exception exception) when (DatabaseFailures.IsAvailabilityFailure(exception))

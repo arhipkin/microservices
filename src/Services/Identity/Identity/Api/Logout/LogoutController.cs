@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Claims;
 using Identity.Api.Middleware;
 using Identity.Application.Authentication;
 using Microsoft.AspNetCore.Antiforgery;
@@ -26,11 +27,7 @@ public sealed class LogoutController(
     [RequestSizeLimit(16 * 1024)]
     public async Task<IActionResult> LogoutAsync([FromForm] LogoutRequest request, CancellationToken ct)
     {
-        try
-        {
-            await antiforgery.ValidateRequestAsync(HttpContext);
-        }
-        catch (AntiforgeryValidationException)
+        if (!await ValidateAntiforgeryAsync())
         {
             return RenderForm(StatusCodes.Status400BadRequest, string.Empty, LogoutPage.RejectedMessage);
         }
@@ -60,9 +57,61 @@ public sealed class LogoutController(
 
     private ContentResult RenderForm(int statusCode, string token, string message = LogoutPage.DefaultMessage)
     {
-        string requestToken = antiforgery.GetAndStoreTokens(HttpContext).RequestToken
-            ?? throw new InvalidOperationException("Antiforgery did not produce a request token.");
-        return LogoutPage.RenderForm(statusCode, requestToken, token, message);
+        return LogoutPage.RenderForm(statusCode, IssueRequestToken(), token, message);
+    }
+
+    private async Task<bool> ValidateAntiforgeryAsync()
+    {
+        return await RunAsAnonymousAsync(async () =>
+        {
+            try
+            {
+                await antiforgery.ValidateRequestAsync(HttpContext);
+                return true;
+            }
+            catch (AntiforgeryValidationException)
+            {
+                return false;
+            }
+        });
+    }
+
+    // The logout form must remain usable to retry a lost response after the original
+    // session, and therefore the ambient principal, is already gone. Its CSRF token is
+    // therefore bound to the antiforgery cookie rather than to the authenticated account.
+    private string IssueRequestToken()
+    {
+        return RunAsAnonymous(() =>
+            antiforgery.GetAndStoreTokens(HttpContext).RequestToken
+            ?? throw new InvalidOperationException("Antiforgery did not produce a request token."));
+    }
+
+    private async Task<T> RunAsAnonymousAsync<T>(Func<Task<T>> action)
+    {
+        ClaimsPrincipal original = HttpContext.User;
+        HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        try
+        {
+            return await action();
+        }
+        finally
+        {
+            HttpContext.User = original;
+        }
+    }
+
+    private T RunAsAnonymous<T>(Func<T> action)
+    {
+        ClaimsPrincipal original = HttpContext.User;
+        HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity());
+        try
+        {
+            return action();
+        }
+        finally
+        {
+            HttpContext.User = original;
+        }
     }
 
     private async Task ClearCookieIfCurrentAsync(Guid originalSession)
