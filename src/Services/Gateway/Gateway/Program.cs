@@ -1,3 +1,4 @@
+using Gateway.Middleware;
 using Microsoft.Net.Http.Headers;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
@@ -18,12 +19,14 @@ internal static class Program
     internal static WebApplication BuildApp(WebApplicationBuilder builder, Action<IReverseProxyBuilder>? configureProxy = null)
     {
         bool requireHttps = !builder.Environment.IsDevelopment();
+        builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
         Uri identityAddress = GetIdentityAddress(builder.Configuration, requireHttps);
 
         builder.Services.AddCors(options => options.AddPolicy(PublicCors, policy => policy
             .AllowAnyOrigin()
             .AllowAnyMethod()
-            .AllowAnyHeader()));
+            .AllowAnyHeader()
+            .WithExposedHeaders(CorrelationIdMiddleware.HeaderName)));
 
         IReverseProxyBuilder proxy = builder.Services.AddReverseProxy()
             .LoadFromMemory(
@@ -54,10 +57,13 @@ internal static class Program
                 // Browser-facing CORS is owned by Gateway, even if Identity emits its own policy.
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowOrigin, ResponseCondition.Always);
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowCredentials, ResponseCondition.Always);
+                transforms.AddResponseHeaderRemove(HeaderNames.AccessControlExposeHeaders, ResponseCondition.Always);
             });
         configureProxy?.Invoke(proxy);
 
         WebApplication app = builder.Build();
+
+        app.UseMiddleware<CorrelationIdMiddleware>();
 
         if (requireHttps)
         {

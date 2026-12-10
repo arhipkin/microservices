@@ -1,0 +1,150 @@
+using Identity.Infrastructure.Mail;
+using Identity.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Npgsql;
+
+namespace Identity.IntegrationTests;
+
+internal sealed class IdentityFixture : IAsyncDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("identity-tests-");
+    private string? _schema;
+    private WebApplication? _app;
+
+    public HttpClient Client { get; private set; } = null!; // Assigned before CreateAsync returns.
+    public string MailboxDirectory => Path.Combine(_directory.FullName, "mailbox");
+
+    public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
+        IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false)
+    {
+        var fixture = new IdentityFixture();
+        try
+        {
+            await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, ct);
+            return fixture;
+        }
+        catch
+        {
+            await fixture.DisposeAsync();
+            throw;
+        }
+    }
+
+    public AsyncServiceScope CreateScope()
+    {
+        return (_app ?? throw new InvalidOperationException("Host is not running.")).Services.CreateAsyncScope();
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Client?.Dispose();
+        if (_app is not null)
+        {
+            if (_app.Lifetime.ApplicationStarted.IsCancellationRequested)
+            {
+                await _app.StopAsync();
+            }
+
+            await _app.DisposeAsync();
+        }
+
+        if (_schema is not null)
+        {
+            await ExecutePostgresAsync($"DROP SCHEMA {_schema} CASCADE", CancellationToken.None);
+        }
+
+        _directory.Delete(recursive: true);
+    }
+
+    private async Task StartAsync(bool enabled, IInterceptor? interceptor, IConfirmationMailbox? mailbox, bool unavailable, CancellationToken ct)
+    {
+        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        {
+            ApplicationName = typeof(Program).Assembly.GetName().Name,
+            EnvironmentName = "Development",
+        });
+        builder.WebHost.UseTestServer();
+        builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        bool postgres = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Registration:Enabled"] = enabled.ToString(),
+            ["Confirmation:GatewayOrigin"] = "https://gateway.example",
+            ["Database:Provider"] = postgres ? "PostgreSql" : "Sqlite",
+            ["DevelopmentMailbox:Directory"] = MailboxDirectory,
+        };
+
+        if (postgres)
+        {
+            var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"))
+            {
+                Pooling = false,
+            };
+            if (unavailable)
+            {
+                connection.Host = "127.0.0.1";
+                connection.Port = 1;
+                connection.Timeout = 2;
+            }
+            else
+            {
+                _schema = $"identity_{Guid.NewGuid():N}";
+                await ExecutePostgresAsync($"CREATE SCHEMA {_schema}", ct);
+                connection.SearchPath = _schema;
+            }
+
+            configuration["ConnectionStrings:PostgreSql"] = connection.ConnectionString;
+        }
+        else
+        {
+            string path = unavailable ? Path.Combine(_directory.FullName, "missing", "identity.db")
+                : Path.Combine(_directory.FullName, "identity.db");
+            configuration["ConnectionStrings:Sqlite"] = $"Data Source={path};Pooling=False";
+        }
+
+        builder.Configuration.AddInMemoryCollection(configuration);
+        if (interceptor is not null)
+        {
+            if (postgres)
+            {
+                builder.Services.ConfigureDbContext<PostgresIdentityDatabase>(options => options.AddInterceptors(interceptor));
+            }
+            else
+            {
+                builder.Services.ConfigureDbContext<SqliteIdentityDatabase>(options => options.AddInterceptors(interceptor));
+            }
+        }
+
+        if (mailbox is not null)
+        {
+            // Program uses TryAdd for the real local adapter so the fixture can fail its boundary.
+            builder.Services.TryAddSingleton(mailbox);
+        }
+
+        _app = Program.BuildApp(builder);
+        if (!unavailable)
+        {
+            await using AsyncServiceScope scope = CreateScope();
+            IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+            await database.Database.MigrateAsync(ct);
+        }
+
+        await _app.StartAsync(ct);
+        Client = _app.GetTestClient();
+    }
+
+    private static async Task ExecutePostgresAsync(string sql, CancellationToken ct)
+    {
+        await using var connection = new NpgsqlConnection(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
+        await connection.OpenAsync(ct);
+        await using var command = new NpgsqlCommand(sql, connection);
+        await command.ExecuteNonQueryAsync(ct);
+    }
+}

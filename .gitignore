@@ -59,3 +59,8 @@ azuredbg/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local Identity database
+src/Services/Identity/Identity/identity.db*
+# Stray launch settings created at the Identity solution directory
+src/Services/Identity/Properties/
