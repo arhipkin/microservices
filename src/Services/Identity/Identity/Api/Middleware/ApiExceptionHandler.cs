@@ -14,11 +14,12 @@ internal sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) :
         bool clientError = status is >= 400 and < 500;
         if (clientError)
         {
-            logger.LogWarning(exception, "Rejected an invalid API request.");
+            logger.LogWarning("Rejected an invalid API request with status {StatusCode}.", status);
         }
         else
         {
-            logger.LogError(exception, "Unhandled API exception.");
+            // Exception messages from request parsing or external adapters may contain sensitive values.
+            logger.LogError("Unhandled API exception of type {ErrorType}.", exception.GetType().FullName);
         }
 
         httpContext.Response.StatusCode = status;

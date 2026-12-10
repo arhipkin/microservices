@@ -156,11 +156,12 @@ public sealed class RegistrationTests
     }
 
     [Fact]
-    public async Task Register_ParallelAttemptsAfterValidation_OnlyOneAccountAndOutboxRowCommit()
+    public async Task Register_ParallelAttempts_OnlyOneAccountAndOutboxRowCommit()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         CancellationToken ct = deadline.Token;
-        await using var fixture = await IdentityFixture.CreateAsync(ct);
+        var race = new ConcurrentPostgresInserts();
+        await using var fixture = await IdentityFixture.CreateAsync(ct, interceptor: race);
 
         HttpResponseMessage[] responses = await Task.WhenAll(RegisterAsync(fixture, Email, Password, ct),
             RegisterAsync(fixture, Email.ToUpperInvariant(), OtherPassword, ct));
@@ -170,6 +171,11 @@ public sealed class RegistrationTests
 
         await using AsyncServiceScope scope = fixture.CreateScope();
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
+        if (database is PostgresIdentityDatabase)
+        {
+            Assert.Equal(2, race.Arrivals);
+        }
+
         IdentityUser winner = await database.Users.SingleAsync(ct);
         Assert.Equal(winner.Email, (await database.ConfirmationOutbox.SingleAsync(ct)).RecipientEmail);
     }
@@ -253,6 +259,33 @@ public sealed class RegistrationTests
         Assert.False(await database.Users.AnyAsync(ct));
         Assert.False(await database.ConfirmationOutbox.AnyAsync(ct));
         Assert.False(Directory.Exists(fixture.MailboxDirectory));
+    }
+
+    private sealed class ConcurrentPostgresInserts : SaveChangesInterceptor
+    {
+        private readonly TaskCompletionSource _bothReached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrivals;
+
+        public int Arrivals => Volatile.Read(ref _arrivals);
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            // SQLite takes its write lock at transaction start, so a barrier here would deadlock it.
+            if (eventData.Context is PostgresIdentityDatabase database
+                && database.ChangeTracker.Entries<IdentityUser>().Any(entry => entry.State == EntityState.Added))
+            {
+                if (Interlocked.Increment(ref _arrivals) == 2)
+                {
+                    _bothReached.TrySetResult();
+                }
+
+                // UserManager's store does not expose the HTTP cancellation token on SaveChanges.
+                await _bothReached.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     private sealed class FailCommit : DbTransactionInterceptor

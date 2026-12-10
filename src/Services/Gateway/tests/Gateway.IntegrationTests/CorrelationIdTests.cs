@@ -22,20 +22,21 @@ public sealed class CorrelationIdTests(GatewayFixture fixture) : IClassFixture<G
     [Fact]
     public async Task Request_WithValidCorrelationId_PreservesIt()
     {
-        Guid correlationId = Guid.NewGuid();
+        const string correlationId = "ABCDEF01-2345-6789-ABCD-EF0123456789";
         using var request = new HttpRequestMessage(HttpMethod.Get, "/.well-known/openid-configuration");
-        request.Headers.Add("X-Correlation-ID", correlationId.ToString("D"));
+        request.Headers.Add("X-Correlation-ID", correlationId);
 
         using HttpResponseMessage response = await fixture.Client.SendAsync(request);
 
-        Assert.Equal(correlationId.ToString("D"), Assert.Single(response.Headers.GetValues("X-Correlation-ID")));
+        Assert.Equal(correlationId, Assert.Single(response.Headers.GetValues("X-Correlation-ID")));
         JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal(correlationId.ToString("D"), body.GetProperty("correlationId").GetString());
+        Assert.Equal(correlationId, body.GetProperty("correlationId").GetString());
     }
 
     [Theory]
     [InlineData("not-a-uuid")]
     [InlineData("00000000-0000-0000-0000-000000000000-extra")]
+    [InlineData("abcdef01-2345-6789-abcd-ef0123456789,abcdef01-2345-6789-abcd-ef0123456789")]
     public async Task Request_WithInvalidCorrelationId_ReplacesItBeforeForwarding(string invalid)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "/.well-known/openid-configuration");

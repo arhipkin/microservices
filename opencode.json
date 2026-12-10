@@ -25,6 +25,13 @@
   },
   "permission": {
     "*": "deny",
+    "skill": "allow",
+    "read": {
+      "AGENTS.md": "allow",
+      "ARCHITECTURE.md": "allow",
+      ".agents/skills/**": "allow",
+      "docs/**/*.md": "allow"
+    },
     "edit": {
       "*": "allow"
     },

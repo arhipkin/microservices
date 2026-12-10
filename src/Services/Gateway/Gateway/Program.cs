@@ -25,7 +25,8 @@ internal static class Program
         builder.Services.AddCors(options => options.AddPolicy(PublicCors, policy => policy
             .AllowAnyOrigin()
             .AllowAnyMethod()
-            .AllowAnyHeader()));
+            .AllowAnyHeader()
+            .WithExposedHeaders(CorrelationIdMiddleware.HeaderName)));
 
         IReverseProxyBuilder proxy = builder.Services.AddReverseProxy()
             .LoadFromMemory(
@@ -56,6 +57,7 @@ internal static class Program
                 // Browser-facing CORS is owned by Gateway, even if Identity emits its own policy.
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowOrigin, ResponseCondition.Always);
                 transforms.AddResponseHeaderRemove(HeaderNames.AccessControlAllowCredentials, ResponseCondition.Always);
+                transforms.AddResponseHeaderRemove(HeaderNames.AccessControlExposeHeaders, ResponseCondition.Always);
             });
         configureProxy?.Invoke(proxy);
 

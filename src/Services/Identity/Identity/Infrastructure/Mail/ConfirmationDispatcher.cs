@@ -25,7 +25,7 @@ internal sealed class ConfirmationDispatcher(
             catch (Exception exception)
             {
                 // A hosted service must not stop the host because one dispatch cycle failed.
-                logger.LogError(exception, "Confirmation Outbox dispatch cycle failed; will retry.");
+                logger.LogError("Confirmation Outbox dispatch cycle failed with {ErrorType}; will retry.", exception.GetType().FullName);
             }
         }
     }
@@ -60,8 +60,8 @@ internal sealed class ConfirmationDispatcher(
             catch (Exception exception)
             {
                 request.NextAttemptAtUtc = clock.GetUtcNow().UtcDateTime.AddSeconds(5);
-                logger.LogWarning(exception,
-                    "Test mailbox could not accept confirmation message {MessageId}; will retry.", request.MessageId);
+                logger.LogWarning("Test mailbox could not accept confirmation message {MessageId} ({ErrorType}); will retry.",
+                    request.MessageId, exception.GetType().FullName);
             }
         }
 

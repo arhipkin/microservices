@@ -15,13 +15,17 @@ internal sealed class RequestCorrelationMiddleware(RequestDelegate next, ILogger
     public async Task InvokeAsync(HttpContext context)
     {
         var header = context.Request.Headers["X-Correlation-ID"];
-        Guid correlationId = header.Count == 1 && header[0] is { Length: 36 } value && Guid.TryParseExact(value, "D", out Guid id)
-            ? id
-            : Guid.NewGuid();
+        string? supplied = header.Count == 1 ? header[0] : null;
+        Guid correlationId;
+        if (supplied is not { Length: 36 } || !Guid.TryParseExact(supplied, "D", out correlationId))
+        {
+            correlationId = Guid.NewGuid();
+            supplied = correlationId.ToString("D");
+        }
         Activity? activity = Activity.Current is { IdFormat: ActivityIdFormat.W3C } current ? current : null;
         context.Items[_key] = new RequestCorrelation(correlationId, activity?.Id, activity?.TraceStateString);
 
-        using IDisposable? scope = logger.BeginScope(new Dictionary<string, object> { ["correlation.id"] = correlationId });
+        using IDisposable? scope = logger.BeginScope(new Dictionary<string, object> { ["correlation.id"] = supplied });
         await next(context);
     }
 }

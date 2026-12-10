@@ -119,6 +119,7 @@ public sealed class PublicGatewayTests(GatewayFixture fixture) : IClassFixture<G
         Assert.Equal(expected, response.StatusCode);
         Assert.Equal("identity", Assert.Single(response.Headers.GetValues("X-Test-Upstream")));
         AssertPublicCors(response);
+        Assert.Equal("X-Correlation-ID", Assert.Single(response.Headers.GetValues("Access-Control-Expose-Headers")));
     }
 
     private static void AssertPublicCors(HttpResponseMessage response)

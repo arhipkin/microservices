@@ -26,11 +26,13 @@ public sealed class GatewayFixture : IAsyncLifetime
         {
             // Every path and method is reachable on this upstream, including the internal API.
             context.Response.Headers["X-Test-Upstream"] = "identity";
+            context.Response.Headers["X-Correlation-ID"] = "upstream-value";
 
             if (context.Request.Path == "/connect/userinfo")
             {
                 context.Response.Headers.AccessControlAllowOrigin = "https://identity.example";
                 context.Response.Headers.AccessControlAllowCredentials = "true";
+                context.Response.Headers.AccessControlExposeHeaders = "X-Test-Upstream";
                 if (context.Request.Headers.Authorization != "Bearer test-token")
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;

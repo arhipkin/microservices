@@ -6,11 +6,10 @@ internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Corr
 
     public async Task InvokeAsync(HttpContext context)
     {
-        string? supplied = context.Request.Headers[HeaderName];
-        Guid correlationId = supplied is { Length: 36 } && Guid.TryParseExact(supplied, "D", out Guid parsed)
-            ? parsed
-            : Guid.NewGuid();
-        string value = correlationId.ToString("D");
+        var supplied = context.Request.Headers[HeaderName];
+        string value = supplied.Count == 1 && supplied[0] is { Length: 36 } id && Guid.TryParseExact(id, "D", out _)
+            ? id
+            : Guid.NewGuid().ToString("D");
 
         context.Items[typeof(CorrelationIdMiddleware)] = value;
         // Replace any caller-supplied value so only the validated ID reaches downstream services.
