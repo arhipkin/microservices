@@ -191,10 +191,9 @@ gh pr create --base develop --head <branch-name>
 ```
 
 3. Use a concise PR title, preferably consistent with Conventional Commits.
-4. Include Summary, implementation details, Acceptance Criteria, tests/checks, architecture impact, and a reference to the Issue.
+4. Include Summary, implementation details, Acceptance Criteria, tests/checks, architecture impact, and a reference to the Issue and Add `Closes #<number>`.
 5. Verify the PR appears in the Issue's Development section. Prefer the native branch/PR relationship created by `gh issue develop`.
-6. Do not assume `Closes #<number>` will close the Issue when the PR targets `develop`.
-7. Do not merge the PR unless the user explicitly authorizes merging and repository policy permits it.
+6. Do not merge the PR unless the user explicitly authorizes merging and repository policy permits it.
 
 ### Important: default branch versus develop
 

@@ -185,6 +185,28 @@ public sealed class OidcLoginTests
     }
 
     [Fact]
+    public async Task Login_BelowFailedAttemptThresholdAllowsCorrectPassword()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        CancellationToken ct = deadline.Token;
+        await using var fixture = await IdentityFixture.CreateAsync(ct, failedLoginLimit: 2);
+        await CreateAccountAsync(fixture, Email, Password, confirmed: true, ct);
+        var jar = new CookieJar();
+        using var challenge = await SendAsync(fixture, jar, HttpMethod.Get,
+            AuthorizePathOf("state", "nonce", Challenge(CreateVerifier())), ct: ct);
+        using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
+        (string token, string flow) = await ReadLoginFormAsync(form, ct);
+
+        using var failed = await SubmitLoginAsync(fixture, jar, token, flow, OtherPassword, ct);
+        Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
+        Assert.Contains(RejectedMessage, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
+
+        using var accepted = await SubmitLoginAsync(fixture, jar, token, flow, Password, ct);
+        Assert.Equal(HttpStatusCode.Found, accepted.StatusCode);
+        Assert.Equal(1, await CountSessionsAsync(fixture, ct));
+    }
+
+    [Fact]
     public async Task Login_LockoutIsScopedToTheFailingAccount()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
@@ -236,12 +258,14 @@ public sealed class OidcLoginTests
         using var form = await SendAsync(fixture, jar, HttpMethod.Get, LocationPath(challenge), ct: ct);
         (string token, string flow) = await ReadLoginFormAsync(form, ct);
 
+        DateTimeOffset attemptsStartedAt = DateTimeOffset.UtcNow;
         foreach (string password in new[] { OtherPassword, OtherPassword })
         {
             using var failed = await SubmitLoginAsync(fixture, jar, token, flow, password, ct);
             Assert.Equal(HttpStatusCode.OK, failed.StatusCode);
             Assert.Contains(RejectedMessage, await failed.Content.ReadAsStringAsync(ct), StringComparison.Ordinal);
         }
+        DateTimeOffset attemptsFinishedAt = DateTimeOffset.UtcNow;
 
         using var whileLocked = await SubmitLoginAsync(fixture, jar, token, flow, Password, ct);
         Assert.Equal(HttpStatusCode.OK, whileLocked.StatusCode);
@@ -255,8 +279,8 @@ public sealed class OidcLoginTests
             IdentityUser locked = await database.Users.SingleAsync(user => user.Id == account.Id, ct);
             DateTimeOffset? lockoutEnd = locked.LockoutEnd;
             Assert.NotNull(lockoutEnd);
-            Assert.InRange((lockoutEnd.Value - DateTimeOffset.UtcNow).TotalSeconds,
-                lockoutDuration.TotalSeconds - 5, lockoutDuration.TotalSeconds + 5);
+            DateTimeOffset lockoutSetAt = lockoutEnd.Value.Subtract(lockoutDuration);
+            Assert.InRange(lockoutSetAt, attemptsStartedAt.AddSeconds(-1), attemptsFinishedAt.AddSeconds(1));
             locked.LockoutEnd = DateTimeOffset.UtcNow.AddSeconds(-1);
             await database.SaveChangesAsync(ct);
         }
