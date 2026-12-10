@@ -13,14 +13,18 @@
   "mcp": {
     "cwm-roslyn-navigator": {
       "type": "local",
-      "command": ["cwm-roslyn-navigator"]
+      "command": ["cwm-roslyn-navigator"],
+      "disabled": true,
+      "codemode": true
     },
     "dotnet-source-mcp": {
       "type": "local",
       "command": ["dotnet-source-mcp"],
       "environment": {
         "GITHUB_TOKEN": "{env:GITHUB_TOKEN}"
-      }
+      },
+      "disabled": true,
+      "codemode": true
     }
   },
   "permission": {

@@ -12,9 +12,33 @@ description: >
 
 # /code-review — MCP-Powered Code Review
 
+## Optional Roslyn MCP Analysis
+
+Use `cwm-roslyn-navigator` for non-trivial C# reviews when
+semantic analysis can provide evidence about:
+
+- Symbol references and interface implementations.
+- Project dependency boundaries.
+- Change impact and call graphs.
+- Dependency injection lifetimes.
+- ASP.NET Core endpoint mappings.
+
+Do not require the MCP server for every review.
+
+Do not use `dotnet-source-mcp` routinely during code review.
+Use it only when a finding depends on the internal implementation
+of a specific .NET framework or NuGet package version.
+
+If the MCP server is unavailable, continue with the normal review
+process and explicitly report that semantic MCP analysis was
+not performed.
+
+Roslyn diagnostics do not replace dotnet build, automated tests,
+CI, or the Standards and Spec review.
+
 ## What
 
-Performs a multi-dimensional code review combining Roslyn MCP analysis with
+Performs a multi-dimensional code review combining `cwm-roslyn-navigator` analysis with
 structured manual review. Effort follows the 80/20 rule: the 20% of code that
 causes 80% of incidents (data access, security, concurrency, integration
 boundaries) gets thorough review; style and formatting are left to tooling.
