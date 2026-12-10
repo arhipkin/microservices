@@ -35,6 +35,7 @@ internal static class AuthenticationServiceCollectionExtensions
             .Validate(options => options.Clients.Select(client => client.ClientId).Distinct(StringComparer.Ordinal)
                 .Count() == options.Clients.Count, "Oidc:Clients must have distinct client ids.")
             .ValidateOnStart();
+        services.AddSessionRevocation(config);
         services.AddScoped<IAuthenticationStore, AuthenticationStore>();
         services.AddScoped<SessionCookieEvents>();
 
@@ -127,6 +128,7 @@ internal static class AuthenticationServiceCollectionExtensions
                 options.AddEventHandler(TrustedOidcClientHandler.TokenDescriptor);
                 options.AddEventHandler(AuthorizationCodeSessionHandler.Descriptor);
                 options.AddEventHandler(AuthorizationCodeSessionHandler.AccessTokenDescriptor);
+                options.AddEventHandler(RevokedSessionValidationHandler.Descriptor);
                 options.AddEventHandler(DiscoveryMetadataHandler.Descriptor);
             })
             .AddValidation(options =>

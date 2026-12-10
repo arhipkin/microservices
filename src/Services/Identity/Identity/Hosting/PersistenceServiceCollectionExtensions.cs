@@ -1,3 +1,4 @@
+using Identity.Application.Persistence;
 using Identity.Infrastructure.Configuration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -37,6 +38,7 @@ internal static class PersistenceServiceCollectionExtensions
             sp.GetRequiredService<IOptions<DatabaseOptions>>().Value.Provider == DatabaseOptions.Sqlite
                 ? sp.GetRequiredService<SqliteIdentityDatabase>()
                 : sp.GetRequiredService<PostgresIdentityDatabase>());
+        services.AddSingleton<IDatabaseAvailability, DatabaseAvailability>();
         services.AddHealthChecks().AddCheck<DatabaseReadiness>("identity-database", tags: [ReadyTag]);
         return services;
     }
