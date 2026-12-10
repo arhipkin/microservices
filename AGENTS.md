@@ -101,6 +101,8 @@ microservices/
 - `testing-quality` — проектирование и проверка тестирования;
 - `microsoft-extensions` — внедрение зависимостей DI;
 - `dotnet-webapi` — общие практики WebApi сервисов;
+- `dependency-injection` — общие практики организации Program.cs и регистрации зависимостей DI;
+- `configuration` — общие практики работы с конфигурационными файлами и настройками используя паттерн IOptions;
 
 ### Условное подключение технических Skills
 
@@ -171,21 +173,6 @@ microservices/
 - остались ли неразрешённые архитектурные вопросы.
 
 Не проси пользователя вручную перечислять Skills, если их выбор однозначно определяется настоящими правилами.
-
-### CQRS и Mediator
-
-- При проектировании, реализации или ревью CQRS с библиотекой Martin Othamar `Mediator` загружать Skill `cqrs-mediatr`.
-- Использовать `cqrs-mediatr` совместно с `dotnet-backend`, `clean-architecture` и `testing-quality`.
-- При работе с предметной моделью дополнительно загружать `ddd`; при работе с EF Core, транзакциями и персистентностью — `efcore-data-access`.
-- При работе с Domain Events, Outbox и публикацией Integration Events через Kafka дополнительно загружать `kafka-messaging`.
-- Предпочитать явные `ICommand` / `ICommand<TResponse>` и `IQuery<TResponse>` с соответствующими Handler-интерфейсами, когда применяется CQRS.
-- Не считать CQRS и Mediator обязательными для каждого CRUD-сценария. Их применение должно быть обосновано требованиями и спецификацией.
-- Использовать `Mediator` только для внутрипроцессной диспетчеризации. Не заменять им gRPC, Kafka или публичные HTTP API.
-- Не допускать зависимости Domain от `Mediator.Abstractions` или `Mediator.SourceGenerator`.
-- Размещать `Mediator.Abstractions` в проектах, где определены сообщения и обработчики (обычно Application), а `Mediator.SourceGenerator` — только в исполняемом host-проекте API/Worker.
-- Для обработчиков, использующих scoped-зависимости EF Core и репозитории, явно настраивать `ServiceLifetime.Scoped`; не использовать Singleton при наличии scoped-зависимостей.
-- Регистрировать Pipeline Behaviors осознанно через поддерживаемую конфигурацию Mediator и проверять их обнаружение source generator.
-- Соблюдать границы Domain Events, локальных Mediator Notifications и Integration Events. Надёжную публикацию межсервисных событий выполнять через Transactional Outbox и Kafka.
 
 ## Документация
 
