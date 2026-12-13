@@ -15,6 +15,12 @@ internal abstract class IdentityDatabase(DbContextOptions options)
     public DbSet<AccountState> AccountStates => Set<AccountState>();
     public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
+    // Within a write transaction, serialize session creation and account blocking even when
+    // a legacy account doesn't yet have an AccountState row. No user values are changed.
+    internal async Task<bool> LockAccountAsync(string accountId, CancellationToken ct) =>
+        await Users.Where(user => user.Id == accountId)
+            .ExecuteUpdateAsync(update => update.SetProperty(user => user.ConcurrencyStamp, user => user.ConcurrencyStamp), ct) == 1;
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
