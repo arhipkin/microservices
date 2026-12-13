@@ -38,7 +38,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
         IReadOnlyDictionary<string, string?>? extraConfiguration = null,
         Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null,
-        Action<WebApplicationBuilder>? configureLoopback = null)
+        Action<WebApplicationBuilder>? configureLoopback = null, bool sqliteOnly = false)
     {
         var fixture = new IdentityFixture();
         try
@@ -46,7 +46,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
                 lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher,
-                configureLoopback, ct);
+                configureLoopback, sqliteOnly, ct);
             return fixture;
         }
         catch
@@ -94,7 +94,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
         string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
         Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher,
-        Action<WebApplicationBuilder>? configureLoopback, CancellationToken ct)
+        Action<WebApplicationBuilder>? configureLoopback, bool sqliteOnly, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -111,7 +111,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
             configureLoopback(builder);
         }
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        bool postgres = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
+        bool postgres = !sqliteOnly && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
         var configuration = new Dictionary<string, string?>
         {
             ["Registration:Enabled"] = enabled.ToString(),

@@ -79,9 +79,9 @@ public sealed class GatewayCorrelationTests
         Assert.NotEqual(edge.SpanId, downstream.SpanId);
     }
 
-    private sealed record LogContext(string CorrelationId, string TraceId, string SpanId, string ParentSpanId, string? TraceState);
+    internal sealed record LogContext(string CorrelationId, string TraceId, string SpanId, string ParentSpanId, string? TraceState);
 
-    private sealed class CorrelatedLogCapture(string expectedCategory) : ILoggerProvider, ISupportExternalScope
+    internal sealed class CorrelatedLogCapture(string expectedCategory) : ILoggerProvider, ISupportExternalScope
     {
         private readonly string _expectedCategory = expectedCategory;
         private IExternalScopeProvider _scopes = new LoggerExternalScopeProvider();
