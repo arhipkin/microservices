@@ -5,11 +5,9 @@ using Identity.Domain.Accounts;
 using Identity.Infrastructure.Administration;
 using Identity.Infrastructure.Configuration;
 using Identity.Infrastructure.Confirmation;
-using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Identity.Infrastructure.Registration;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Identity.Infrastructure.Hosting;
@@ -48,21 +46,7 @@ public static class AccountServiceCollectionExtensions
             .Configure<IOptions<ConfirmationOptions>>((tokenOptions, confirmationOptions) =>
                 tokenOptions.TokenLifespan = confirmationOptions.Value.Lifetime);
 
-        if (development)
-        {
-            services.TryAddSingleton<IConfirmationMailbox>(sp =>
-            {
-                string? configured = sp.GetRequiredService<IOptions<DevelopmentMailboxOptions>>().Value.Directory;
-                string directory = string.IsNullOrWhiteSpace(configured)
-                    ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "microservices", "identity-mailbox")
-                    : configured;
-                return new DevelopmentMailbox(Path.GetFullPath(directory));
-            });
-            services.AddHostedService<ConfirmationDispatcher>();
-        }
-
-        return services;
+        return services.AddConfirmationPublishing(development);
     }
 
     private static void ConfigureAccountOptions(IServiceCollection services, bool development)
@@ -76,9 +60,6 @@ public static class AccountServiceCollectionExtensions
                 "Confirmation:GatewayOrigin must be an absolute Gateway origin (HTTPS outside Development).")
             .Validate(options => options.Lifetime > TimeSpan.Zero, "Confirmation:Lifetime must be positive.")
             .Validate(options => options.ResendPause >= TimeSpan.Zero, "Confirmation:ResendPause must not be negative.")
-            .ValidateOnStart();
-        services.AddOptions<DevelopmentMailboxOptions>()
-            .BindConfiguration(DevelopmentMailboxOptions.SectionName)
             .ValidateOnStart();
         services.AddSingleton(sp => new RegistrationPolicy(
             sp.GetRequiredService<IOptions<RegistrationOptions>>().Value.Enabled));

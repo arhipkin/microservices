@@ -1,3 +1,5 @@
+using Confluent.Kafka;
+using Identity.Application.Registration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -5,7 +7,7 @@ namespace Identity.Infrastructure.Mail;
 
 internal sealed class ConfirmationDispatcher(
     IServiceScopeFactory scopes,
-    IConfirmationMailbox mailbox,
+    IConfirmationPublisher publisher,
     TimeProvider clock,
     ILogger<ConfirmationDispatcher> logger) : BackgroundService
 {
@@ -36,6 +38,7 @@ internal sealed class ConfirmationDispatcher(
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         DateTime now = clock.GetUtcNow().UtcDateTime;
         List<ConfirmationRequest> pending = await database.ConfirmationOutbox
+            .AsNoTracking()
             .Where(request => request.DeliveredAtUtc == null && request.NextAttemptAtUtc <= now)
             .OrderBy(request => request.NextAttemptAtUtc)
             .ThenBy(request => request.MessageId)
@@ -44,14 +47,20 @@ internal sealed class ConfirmationDispatcher(
 
         foreach (ConfirmationRequest request in pending)
         {
+            ct.ThrowIfCancellationRequested();
             using IDisposable? logScope = logger.BeginScope(new Dictionary<string, object> { ["correlation.id"] = request.CorrelationId });
+            bool confirmed;
             try
             {
                 // SQLite materializes DateTime without a Kind; the persisted value is UTC by convention.
                 var mail = new ConfirmationMail(request.MessageId, request.RecipientEmail, request.ConfirmationUrl,
                     DateTime.SpecifyKind(request.ExpiresAtUtc, DateTimeKind.Utc));
-                await mailbox.DeliverAsync(mail, ct);
-                request.DeliveredAtUtc = clock.GetUtcNow().UtcDateTime;
+                var correlation = new RequestCorrelation(request.CorrelationId, request.TraceParent, request.TraceState);
+                confirmed = await publisher.PublishAsync(mail, correlation, ct);
+                if (!confirmed)
+                {
+                    logger.LogWarning("Confirmation publication was not acknowledged for {MessageId}; will retry.", request.MessageId);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -59,12 +68,25 @@ internal sealed class ConfirmationDispatcher(
             }
             catch (Exception exception)
             {
-                request.NextAttemptAtUtc = clock.GetUtcNow().UtcDateTime.AddSeconds(5);
-                logger.LogWarning("Test mailbox could not accept confirmation message {MessageId} ({ErrorType}); will retry.",
-                    request.MessageId, exception.GetType().FullName);
+                confirmed = false;
+                logger.LogWarning("Confirmation publication failed for {MessageId} ({ErrorType}, Kafka error: {KafkaErrorCode}); will retry.",
+                    request.MessageId, exception.GetType().FullName, (exception as KafkaException)?.Error.Code);
+            }
+
+            // Persist each result independently. Another replica may already have acknowledged the same row.
+            IQueryable<ConfirmationRequest> unpublished = database.ConfirmationOutbox
+                .Where(row => row.MessageId == request.MessageId && row.DeliveredAtUtc == null);
+            DateTime completed = clock.GetUtcNow().UtcDateTime;
+            if (confirmed)
+            {
+                await unpublished.ExecuteUpdateAsync(setters => setters.SetProperty(row => row.DeliveredAtUtc, completed), ct);
+            }
+            else
+            {
+                DateTime retryAt = completed.AddSeconds(5);
+                await unpublished.Where(row => row.NextAttemptAtUtc < retryAt)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.NextAttemptAtUtc, retryAt), ct);
             }
         }
-
-        await database.SaveChangesAsync(ct);
     }
 }

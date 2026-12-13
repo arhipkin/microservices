@@ -1,8 +1,8 @@
 # Identity
 
-Identity создаёт неподтверждённую учётную запись и сохраняет запрос на отправку письма в одной транзакции. `POST /identity/register` возвращает `201` сразу после фиксации. В `Development` фоновый обработчик переносит подтверждение из Outbox в тестовый ящик; сбой записи в ящик приводит к повтору того же запроса. Контракт ошибок описан в [спецификации](../../../docs/specifications/self-registration.md#публичные-маршруты-identity).
+Identity создаёт неподтверждённую учётную запись и сохраняет запрос на отправку письма в одной транзакции. `POST /identity/register` возвращает `201` сразу после фиксации. Фоновый обработчик публикует запрос из Outbox в Kafka; в `Development` по умолчанию используется тестовый ящик. Контракт ошибок описан в [спецификации](../../../docs/specifications/self-registration.md#публичные-маршруты-identity).
 
-`Identity.Api` — исполняемый HTTP-хост; `Identity.Application` содержит команды, запросы, обработчики Mediator и порты; `Identity.Domain` — бизнес-правила; `Identity.Infrastructure` — адаптеры Identity/OpenIddict, EF Core, Redis и тестового почтового ящика.
+`Identity.Api` — исполняемый HTTP-хост; `Identity.Application` содержит команды, запросы, обработчики Mediator и порты; `Identity.Domain` — бизнес-правила; `Identity.Infrastructure` — адаптеры Identity/OpenIddict, EF Core, Redis, Kafka и тестового почтового ящика.
 
 ## Запуск на SQLite
 
@@ -33,6 +33,14 @@ curl -i http://localhost:5080/identity/register \
 Чтобы выключить операцию, задайте `Registration__Enabled=false` и перезапустите Identity. Вне `Development` регистрация по умолчанию выключена, тестовый ящик отсутствует. Внутренние проверки: `/health/live` и `/health/ready` на адресе Identity. Конфигурация валидируется на старте: `Confirmation__GatewayOrigin` должен быть абсолютным origin, `Confirmation__Lifetime` — положительным.
 
 `POST /identity/resend-confirmation` принимает `email` без аутентификации и всегда возвращает нейтральный `200` с сообщением «Если адрес ожидает подтверждения, проверьте почту» для неизвестного, подтверждённого и ожидающего подтверждения адреса. Новый запрос в Outbox создаётся только для неподтверждённого адреса после паузы `Confirmation__ResendPause` (по умолчанию 1 минута). Пауза и новый запрос фиксируются одной транзакцией; внутри паузы ответ тот же, но письмо не создаётся. Новое письмо получает новый `messageId`, а прежняя действующая ссылка не аннулируется и не продлевается. Ошибки JSON API возвращают `ProblemDetails` с `code`: `invalid_input` для некорректного email и `dependency_unavailable` при недоступной БД.
+
+## Публикация Outbox в Kafka
+
+Вне `Development` Kafka обязательна. Для подключения укажите `ConfirmationKafka__BootstrapServers` (список `host:port` через запятую) и `ConfirmationKafka__Topic` (один заранее созданный топик с правом записи для Identity). В `Development` те же настройки используются при `ConfirmationKafka__Enabled=true`; в таком режиме сообщения записываются только в Kafka.
+
+Вне `Development` используется TLS (`ConfirmationKafka__SecurityProtocol=Ssl` по умолчанию; путь к дополнительному CA — `ConfirmationKafka__SslCaLocation`). Для `SaslSsl` задайте `ConfirmationKafka__SaslMechanism` (`Plain`, `ScramSha256` или `ScramSha512`) и передайте `ConfirmationKafka__SaslUsername` и `ConfirmationKafka__SaslPassword` через защищённую конфигурацию. `ConfirmationKafka__MessageTimeoutMs` ограничивает время ожидания результата Kafka (по умолчанию 10 секунд).
+
+Контракт описан в [ADR-0007](../../../docs/adr/0007-confirmation-mail-kafka.md). Ключ Kafka — `messageId`; `correlation-id`, `traceparent` и `tracestate` передаются отдельными заголовками при наличии. Полезная нагрузка содержит адрес и ссылку с токеном: ограничьте доступ к топику. Запись в Outbox отмечается после подтверждения Kafka (`acks=all`). При отказе или неопределённом результате фоновый обработчик журналирует сбой без адреса и ссылки и повторяет тот же запрос. Сбой между подтверждением Kafka и обновлением БД или параллельная работа реплик могут дать дубли с тем же `messageId`. Состояние Kafka не меняет HTTP-ответ зафиксированной операции и не входит в `/health/ready`.
 
 ## OIDC-вход и UserInfo
 

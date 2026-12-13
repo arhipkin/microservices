@@ -14,6 +14,7 @@ public sealed class OptionsStartupTests
     [InlineData("Oidc:Issuer", "not-an-origin", "Oidc:Issuer")]
     [InlineData("Identity:Lockout:MaxFailedAccessAttempts", "0", "Identity account lockout")]
     [InlineData("Identity:Lockout:DefaultLockoutTimeSpan", "00:00:00", "Identity account lockout")]
+    [InlineData("ConfirmationKafka:Enabled", "true", "ConfirmationKafka:BootstrapServers")]
     public async Task Startup_RejectsInvalidOptions(string setting, string value, string expectedMessage)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
