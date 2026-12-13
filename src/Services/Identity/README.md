@@ -2,13 +2,15 @@
 
 Identity создаёт неподтверждённую учётную запись и сохраняет запрос на отправку письма в одной транзакции. `POST /identity/register` возвращает `201` сразу после фиксации. В `Development` фоновый обработчик переносит подтверждение из Outbox в тестовый ящик; сбой записи в ящик приводит к повтору того же запроса. Контракт ошибок описан в [спецификации](../../../docs/specifications/self-registration.md#публичные-маршруты-identity).
 
+`Identity.Api` — исполняемый HTTP-хост; `Identity.Application` содержит команды, запросы, обработчики Mediator и порты; `Identity.Domain` — бизнес-правила; `Identity.Infrastructure` — адаптеры Identity/OpenIddict, EF Core, Redis и тестового почтового ящика.
+
 ## Запуск на SQLite
 
 Установите EF CLI для .NET 10 (`dotnet tool install --global dotnet-ef --version 10.0.14`). Перед первым запуском примените миграции. Из корня репозитория:
 
 ```bash
-cd src/Services/Identity/Identity
-dotnet ef database update --context SqliteIdentityDatabase
+cd src/Services/Identity/Identity.Api
+dotnet ef database update --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase
 dotnet run
 ```
 
@@ -24,7 +26,7 @@ curl -i http://localhost:5080/identity/register \
   --data '{"email":"reader@example.org","password":"LocalTest1!"}'
 ```
 
-В `Development` документ OpenAPI доступен по `/openapi/v1.json`; запросы для ручной проверки собраны в [Identity.http](Identity/Identity.http).
+В `Development` документ OpenAPI доступен по `/openapi/v1.json`, а Scalar — по `/scalar/v1` на адресе Identity. Для проверки UserInfo в Scalar используйте действительный access token в схеме Bearer. Запросы для ручной проверки собраны в [Identity.http](Identity.Api/Identity.http).
 
 Через несколько секунд откройте файл `<messageId>.json` в `<LocalApplicationData>/microservices/identity-mailbox` (`~/.local/share/microservices/identity-mailbox` по умолчанию в Linux). Путь можно переопределить через `DevelopmentMailbox__Directory`. В файле находятся `messageId`, `recipientEmail`, `confirmationUrl` и `expiresAtUtc`. Ссылка строится из `Confirmation__GatewayOrigin` (по умолчанию `http://localhost:5080`), действует 24 часа (`Confirmation__Lifetime`) и содержит штатный токен ASP.NET Core Identity. Переход по ссылке (`GET /identity/confirm-email`) подтверждает email в любом браузере без исходной cookie и без повторного ввода пароля и возвращает HTML `200` с сообщением «Email подтверждён», в том числе при повторном открытии. Истёкшая или недействительная ссылка возвращает HTML `400` с сообщением «Ссылка недействительна или истекла. Запросите новое письмо» и не меняет запись. Подтверждение не создаёт браузерную сессию и не выдаёт токены.
 
@@ -50,16 +52,16 @@ Identity публикует OpenID Connect Discovery, Authorization Code + PKCE 
 
 ## Миграции и PostgreSQL
 
-`SqliteIdentityDatabase` и `PostgresIdentityDatabase` используют общую модель и отдельные миграции. При изменении модели в каталоге `Identity/` обновляйте оба набора:
+`SqliteIdentityDatabase` и `PostgresIdentityDatabase` используют общую модель и отдельные миграции в `Identity.Infrastructure`. При изменении модели из каталога `Identity.Api/` обновляйте оба набора:
 
 ```bash
-dotnet ef migrations add <ИмяМиграции> --context SqliteIdentityDatabase --output-dir Infrastructure/Migrations/Sqlite
-dotnet ef migrations add <ИмяМиграции> --context PostgresIdentityDatabase --output-dir Infrastructure/Migrations/PostgreSql
-dotnet ef migrations has-pending-model-changes --context SqliteIdentityDatabase
-dotnet ef migrations has-pending-model-changes --context PostgresIdentityDatabase
+dotnet ef migrations add <ИмяМиграции> --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase --output-dir Migrations/Sqlite
+dotnet ef migrations add <ИмяМиграции> --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase --output-dir Migrations/PostgreSql
+dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase
+dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase
 ```
 
-Реплики не применяют миграции при старте. Для PostgreSQL передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации и выполните `dotnet ef database update --context PostgresIdentityDatabase` отдельным шагом релиза. Для запуска вне `Development` укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
+Реплики не применяют миграции при старте. Для PostgreSQL передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации и выполните `dotnet ef database update --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase` отдельным шагом релиза. Для запуска вне `Development` укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
 
 Вне `Development` укажите также `Oidc__Issuer` (публичный HTTPS origin Gateway) и передайте OpenIddict два отдельных PFX с закрытыми ключами: `Oidc__SigningCertificatePath` / `Oidc__SigningCertificatePassword` и `Oidc__EncryptionCertificatePath` / `Oidc__EncryptionCertificatePassword`. Все реплики одного развёртывания используют те же сертификаты; ключ Data Protection отличается от обоих ([ADR-0005](../../../docs/adr/0005-openiddict-production-certificates.md)). Для развёртывания используйте ASP.NET Core runtime 10.0.16 или более свежий патч .NET 10.
 

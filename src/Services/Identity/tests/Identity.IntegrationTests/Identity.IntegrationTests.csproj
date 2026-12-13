@@ -9,6 +9,6 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
-    <ProjectReference Include="../../Identity/Identity.csproj" />
+    <ProjectReference Include="../../Identity.Api/Identity.Api.csproj" />
   </ItemGroup>
 </Project>
