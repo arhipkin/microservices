@@ -25,6 +25,7 @@ public static class AccountServiceCollectionExtensions
         services.AddScoped<IEmailConfirmationStore, EmailConfirmationStore>();
         services.AddScoped<IAdministratorAssignmentStore, AdministratorAssignmentStore>();
         services.AddScoped<IAdminAccountReader, AdminAccountReader>();
+        services.AddScoped<IAccountBlockingStore, AccountBlockingStore>();
 
         services.AddIdentityCore<IdentityUser>(options =>
         {

@@ -36,6 +36,13 @@ public sealed class OpenApiTests
         }
         Assert.False(registration.GetProperty("post").TryGetProperty("security", out _));
 
+        foreach (string action in new[] { "block", "unblock" })
+        {
+            JsonElement operation = paths.GetProperty($"/internal/admin/accounts/{{accountId}}/{action}").GetProperty("post");
+            Assert.True(operation.GetProperty("security")[0].TryGetProperty("Bearer", out _));
+            Assert.True(operation.GetProperty("responses").TryGetProperty("204", out _));
+        }
+
         using HttpResponseMessage scalar = await fixture.Client.GetAsync("/scalar/v1", ct);
         Assert.Equal(HttpStatusCode.OK, scalar.StatusCode);
         Assert.Equal("text/html", scalar.Content.Headers.ContentType?.MediaType);

@@ -78,3 +78,15 @@ Content-Type: application/json
 {
   "email": "reader@example.org"
 }
+
+### Block the account ID returned by Admin API search (204)
+POST {{internalHttpsUrl}}/internal/admin/accounts/{{accountId}}/block
+Authorization: Bearer {{adminAccessToken}}
+
+### Unblock the account (204; a new sign-in is required)
+POST {{internalHttpsUrl}}/internal/admin/accounts/{{accountId}}/unblock
+Authorization: Bearer {{adminAccessToken}}
+
+### Unblock a nonexistent account (404)
+POST {{internalHttpsUrl}}/internal/admin/accounts/00000000-0000-0000-0000-000000000000/unblock
+Authorization: Bearer {{adminAccessToken}}

@@ -48,6 +48,10 @@ internal sealed class AdminAccessFilter(ISender sender) : IAsyncAuthorizationFil
         {
             context.Result = ApiProblem.Result(403, "insufficient_permissions", "Недостаточно полномочий.");
         }
+        else
+        {
+            http.User = principal;
+        }
     }
 
     private static void RejectToken(AuthorizationFilterContext context, string challenge)

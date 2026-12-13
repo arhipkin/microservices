@@ -40,6 +40,16 @@ internal sealed class AuthenticationStore(IdentityDatabase database, UserManager
     public async Task<PasswordSignInResult> CreateSessionAsync(string userId, AccountAccess? access,
         RequestCorrelation correlation, DateTime nowUtc, CancellationToken ct)
     {
+        await using var transaction = await database.Database.BeginTransactionAsync(ct);
+        // The verified credentials belong to the original snapshot. A block/unblock between
+        // password verification and this write must not turn them into a current session.
+        if (!await database.LockAccountAsync(userId, ct) || await ReadAccountAccessAsync(userId, ct) != access)
+        {
+            await RecordRejectedSignInAsync(userId, correlation, nowUtc, ct);
+            await transaction.CommitAsync(ct);
+            return new(PasswordSignInStatus.Rejected);
+        }
+
         Guid version = access?.RevocationVersion ?? Guid.NewGuid();
         if (access is null)
         {
@@ -57,6 +67,7 @@ internal sealed class AuthenticationStore(IdentityDatabase database, UserManager
         database.IdentitySessions.Add(session);
         AddAudit("login", "succeeded", userId, correlation, nowUtc);
         await database.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
 
         return new(PasswordSignInStatus.Succeeded, session.Id, userId, session.RevocationVersion, session.ExpiresAtUtc);
     }

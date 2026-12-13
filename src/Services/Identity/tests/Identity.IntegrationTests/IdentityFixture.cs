@@ -3,6 +3,7 @@ using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -35,14 +36,14 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null,
         ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
         IReadOnlyDictionary<string, string?>? extraConfiguration = null,
-        Action<OpenIddictServerOptions>? configureOidc = null)
+        Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
-                lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, ct);
+                lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher, ct);
             return fixture;
         }
         catch
@@ -89,7 +90,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
         string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
-        Action<OpenIddictServerOptions>? configureOidc, CancellationToken ct)
+        Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -183,6 +184,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         if (configureOidc is not null)
         {
             builder.Services.Configure(configureOidc);
+        }
+
+        if (passwordHasher is not null)
+        {
+            builder.Services.AddSingleton(passwordHasher);
         }
 
         if (interceptor is not null)

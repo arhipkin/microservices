@@ -5,7 +5,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Identity.Api.Administration;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using Xunit;
@@ -252,7 +254,8 @@ public sealed partial class OidcLoginTests
 
     private static Task<IdentityFixture> CreateAdminFixtureAsync(string secret, CancellationToken ct,
         TimeSpan? adminLifetime = null, TimeSpan? sessionLifetime = null, TimeSpan? userInfoLifetime = null,
-        Action<OpenIddictServerOptions>? configureOidc = null, FailDatabaseReads? databaseFailure = null)
+        Action<OpenIddictServerOptions>? configureOidc = null, IInterceptor? databaseFailure = null,
+        IPasswordHasher<IdentityUser>? passwordHasher = null)
     {
         var configuration = new Dictionary<string, string?>
         {
@@ -266,7 +269,8 @@ public sealed partial class OidcLoginTests
         }
 
         return IdentityFixture.CreateAsync(ct, sessionLifetime: sessionLifetime, accessTokenLifetime: userInfoLifetime,
-            extraConfiguration: configuration, configureOidc: configureOidc, interceptor: databaseFailure);
+            extraConfiguration: configuration, configureOidc: configureOidc, interceptor: databaseFailure,
+            passwordHasher: passwordHasher);
     }
 
     private static async Task AssertTokenErrorAsync(HttpResponseMessage response, string error, CancellationToken ct)
@@ -285,7 +289,7 @@ public sealed partial class OidcLoginTests
     }
 
     private static async Task<string> AuthorizeAdminAsync(IdentityFixture fixture, CookieJar jar, string verifier,
-        CancellationToken ct)
+        CancellationToken ct, string email = Email)
     {
         const string state = "admin-state";
         using var start = await SendAsync(fixture, jar, HttpMethod.Get,
@@ -297,7 +301,7 @@ public sealed partial class OidcLoginTests
         using var data = new FormUrlEncodedContent(new Dictionary<string, string>
         {
             ["__RequestVerificationToken"] = token,
-            ["Email"] = Email,
+            ["Email"] = email,
             ["Password"] = Password,
             ["Flow"] = flow,
         });
