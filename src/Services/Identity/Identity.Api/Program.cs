@@ -1,3 +1,4 @@
+using Identity.Api.Administration;
 using Identity.Api.Middleware;
 using Identity.Api.Problems;
 using Identity.Application.Registration;
@@ -10,10 +11,17 @@ namespace Identity;
 
 internal static class Program
 {
-    private static async Task Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
-        await using WebApplication app = BuildApp(WebApplication.CreateBuilder(args));
+        bool assignAdministrator = args is [AssignAdministratorCli.Name, ..];
+        await using WebApplication app = BuildApp(WebApplication.CreateBuilder(assignAdministrator ? [] : args));
+        if (assignAdministrator)
+        {
+            return await AssignAdministratorCli.RunAsync(args, app.Services, Console.Out, CancellationToken.None);
+        }
+
         await app.RunAsync();
+        return 0;
     }
 
     internal static WebApplication BuildApp(WebApplicationBuilder builder)

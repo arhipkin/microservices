@@ -13,7 +13,7 @@ internal abstract class IdentityDatabase(DbContextOptions options)
     public DbSet<ConfirmationThrottle> ConfirmationThrottles => Set<ConfirmationThrottle>();
     public DbSet<IdentitySession> IdentitySessions => Set<IdentitySession>();
     public DbSet<AccountState> AccountStates => Set<AccountState>();
-    public DbSet<LoginAudit> LoginAudits => Set<LoginAudit>();
+    public DbSet<AuditEntry> AuditEntries => Set<AuditEntry>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -50,8 +50,9 @@ internal abstract class IdentityDatabase(DbContextOptions options)
             state.Property(item => item.UserId).HasMaxLength(450);
         });
 
-        builder.Entity<LoginAudit>(audit =>
+        builder.Entity<AuditEntry>(audit =>
         {
+            audit.ToTable("LoginAudits"); // Keep the existing physical table for Identity audit events.
             audit.HasKey(item => item.Id);
             audit.Property(item => item.Action).HasMaxLength(64);
             audit.Property(item => item.Outcome).HasMaxLength(32);

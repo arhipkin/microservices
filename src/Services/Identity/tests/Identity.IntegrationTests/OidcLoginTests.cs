@@ -437,7 +437,7 @@ public sealed class OidcLoginTests
 
         await using AsyncServiceScope scope = fixture.CreateScope();
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-        LoginAudit audit = await database.LoginAudits.SingleAsync(ct);
+        AuditEntry audit = await database.AuditEntries.SingleAsync(ct);
         Assert.Equal("login", audit.Action);
         Assert.Equal("failed", audit.Outcome);
         Assert.Equal(account.Id, audit.TargetId);
@@ -483,7 +483,7 @@ public sealed class OidcLoginTests
 
         await using AsyncServiceScope scope = fixture.CreateScope();
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-        LoginAudit audit = await database.LoginAudits.SingleAsync(ct);
+        AuditEntry audit = await database.AuditEntries.SingleAsync(ct);
         Assert.Equal("login", audit.Action);
         Assert.Equal("succeeded", audit.Outcome);
         Assert.Equal(account.Id, audit.TargetId);
@@ -616,7 +616,7 @@ public sealed class OidcLoginTests
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
         Assert.Null(session.EndedAtUtc);
-        Assert.False(await database.LoginAudits.AnyAsync(item => item.Action == "logout", ct));
+        Assert.False(await database.AuditEntries.AnyAsync(item => item.Action == "logout", ct));
     }
 
     [Fact]
@@ -672,7 +672,7 @@ public sealed class OidcLoginTests
         Assert.NotNull(sessions[0].EndedAtUtc);
         Assert.Null(sessions[1].EndedAtUtc);
 
-        LoginAudit audit = await database.LoginAudits.SingleAsync(item => item.Action == "logout", ct);
+        AuditEntry audit = await database.AuditEntries.SingleAsync(item => item.Action == "logout", ct);
         Assert.Equal("succeeded", audit.Outcome);
         Assert.Equal(account.Id, audit.TargetId);
         Assert.NotEqual(Guid.Empty, audit.CorrelationId);
@@ -715,7 +715,7 @@ public sealed class OidcLoginTests
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         Assert.Equal(2, await database.IdentitySessions.CountAsync(ct));
         Assert.Equal(1, await database.IdentitySessions.CountAsync(session => session.EndedAtUtc != null, ct));
-        LoginAudit audit = await database.LoginAudits.SingleAsync(item => item.Action == "logout", ct);
+        AuditEntry audit = await database.AuditEntries.SingleAsync(item => item.Action == "logout", ct);
         Assert.Equal("succeeded", audit.Outcome);
     }
 
@@ -760,7 +760,7 @@ public sealed class OidcLoginTests
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
         Assert.NotNull(session.EndedAtUtc);
-        Assert.Equal(1, await database.LoginAudits.CountAsync(item => item.Action == "logout", ct));
+        Assert.Equal(1, await database.AuditEntries.CountAsync(item => item.Action == "logout", ct));
     }
 
     [Fact]
@@ -792,7 +792,7 @@ public sealed class OidcLoginTests
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
         IdentitySession session = await database.IdentitySessions.SingleAsync(ct);
         Assert.Null(session.EndedAtUtc);
-        Assert.False(await database.LoginAudits.AnyAsync(item => item.Action == "logout", ct));
+        Assert.False(await database.AuditEntries.AnyAsync(item => item.Action == "logout", ct));
     }
 
     [Fact]
