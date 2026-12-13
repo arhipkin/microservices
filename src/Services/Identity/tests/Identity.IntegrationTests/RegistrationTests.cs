@@ -116,17 +116,13 @@ public sealed class RegistrationTests
     }
 
     [Fact]
-    public async Task Register_DatabaseUnavailable_ReturnsServiceUnavailableButLivenessRemainsHealthy()
+    public async Task Register_DatabaseUnavailable_ReturnsServiceUnavailable()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         CancellationToken ct = deadline.Token;
         await using var fixture = await IdentityFixture.CreateAsync(ct, unavailable: true);
         using HttpResponseMessage response = await RegisterAsync(fixture, Email, Password, ct);
         await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "dependency_unavailable", ct);
-        using HttpResponseMessage live = await fixture.Client.GetAsync("/health/live", ct);
-        using HttpResponseMessage ready = await fixture.Client.GetAsync("/health/ready", ct);
-        Assert.Equal(HttpStatusCode.OK, live.StatusCode);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, ready.StatusCode);
     }
 
     [Theory]

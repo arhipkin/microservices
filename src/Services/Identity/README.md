@@ -30,7 +30,7 @@ curl -i http://localhost:5080/identity/register \
 
 Через несколько секунд откройте файл `<messageId>.json` в `<LocalApplicationData>/microservices/identity-mailbox` (`~/.local/share/microservices/identity-mailbox` по умолчанию в Linux). Путь можно переопределить через `DevelopmentMailbox__Directory`. В файле находятся `messageId`, `recipientEmail`, `confirmationUrl` и `expiresAtUtc`. Ссылка строится из `Confirmation__GatewayOrigin` (по умолчанию `http://localhost:5080`), действует 24 часа (`Confirmation__Lifetime`) и содержит штатный токен ASP.NET Core Identity. Переход по ссылке (`GET /identity/confirm-email`) подтверждает email в любом браузере без исходной cookie и без повторного ввода пароля и возвращает HTML `200` с сообщением «Email подтверждён», в том числе при повторном открытии. Истёкшая или недействительная ссылка возвращает HTML `400` с сообщением «Ссылка недействительна или истекла. Запросите новое письмо» и не меняет запись. Подтверждение не создаёт браузерную сессию и не выдаёт токены.
 
-Чтобы выключить операцию, задайте `Registration__Enabled=false` и перезапустите Identity. Вне `Development` регистрация по умолчанию выключена, тестовый ящик отсутствует. Внутренние проверки: `/health/live` и `/health/ready` на адресе Identity. Конфигурация валидируется на старте: `Confirmation__GatewayOrigin` должен быть абсолютным origin, `Confirmation__Lifetime` — положительным.
+Чтобы выключить операцию, задайте `Registration__Enabled=false` и перезапустите Identity. Вне `Development` регистрация по умолчанию выключена, тестовый ящик отсутствует. Конфигурация валидируется на старте: `Confirmation__GatewayOrigin` должен быть абсолютным origin, `Confirmation__Lifetime` — положительным.
 
 `POST /identity/resend-confirmation` принимает `email` без аутентификации и всегда возвращает нейтральный `200` с сообщением «Если адрес ожидает подтверждения, проверьте почту» для неизвестного, подтверждённого и ожидающего подтверждения адреса. Новый запрос в Outbox создаётся только для неподтверждённого адреса после паузы `Confirmation__ResendPause` (по умолчанию 1 минута). Пауза и новый запрос фиксируются одной транзакцией; внутри паузы ответ тот же, но письмо не создаётся. Новое письмо получает новый `messageId`, а прежняя действующая ссылка не аннулируется и не продлевается. Ошибки JSON API возвращают `ProblemDetails` с `code`: `invalid_input` для некорректного email и `dependency_unavailable` при недоступной БД.
 
@@ -92,6 +92,23 @@ dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastruct
 Реплики не применяют миграции при старте. Для PostgreSQL передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации и выполните `dotnet ef database update --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase` отдельным шагом релиза. Для запуска вне `Development` укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
 
 Вне `Development` укажите также `Oidc__Issuer` (публичный HTTPS origin Gateway) и передайте OpenIddict два отдельных PFX с закрытыми ключами: `Oidc__SigningCertificatePath` / `Oidc__SigningCertificatePassword` и `Oidc__EncryptionCertificatePath` / `Oidc__EncryptionCertificatePassword`. Все реплики одного развёртывания используют те же сертификаты; ключ Data Protection отличается от обоих ([ADR-0005](../../../docs/adr/0005-openiddict-production-certificates.md)). Для развёртывания используйте ASP.NET Core runtime 10.0.16 или более свежий патч .NET 10.
+
+## Проверки состояния
+
+Запрашивайте эти маршруты напрямую на внутреннем адресе Identity:
+
+| Запрос | Результат |
+|---|---|
+| `GET /health/live` | `200 OK`, если HTTP-хост отвечает. Доступ к БД не проверяется. |
+| `GET /health/ready` | `200 OK`, если выбранная БД доступна и миграции применены; иначе `503 Service Unavailable`. |
+
+Конфигурация проверяется при запуске. Готовность проверяется на SQLite в локальном режиме и на PostgreSQL в production. Сбои Redis и Kafka диагностируются отдельно и не меняют эти сигналы.
+
+Чтобы воспроизвести оба сценария на SQLite, выполните из корня репозитория:
+
+```bash
+dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~HealthCheckTests
+```
 
 ## Проверки
 
