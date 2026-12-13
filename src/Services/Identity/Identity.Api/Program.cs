@@ -15,6 +15,11 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args is [PostgresMigrationCli.Name, ..])
+        {
+            return await PostgresMigrationCli.RunAsync(args);
+        }
+
         bool assignAdministrator = args is [AssignAdministratorCli.Name, ..];
         await using WebApplication app = BuildApp(WebApplication.CreateBuilder(assignAdministrator ? [] : args));
         if (assignAdministrator)
