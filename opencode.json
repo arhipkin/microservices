@@ -36,7 +36,12 @@
       ".agents/skills/**": "allow",
       "docs/**/*.md": "allow",
       "src/**": "allow",
-      "tests/**": "allow"
+      "tests/**": "allow",
+      "global.json": "allow",
+      "Directory.*.props": "allow",
+      "**/.env": "deny",
+      "**/.env.*": "deny",
+      "**/.env.example": "allow"      
     },
     "edit": {
       "*": "allow"
