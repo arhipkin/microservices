@@ -34,7 +34,9 @@
       "AGENTS.md": "allow",
       "ARCHITECTURE.md": "allow",
       ".agents/skills/**": "allow",
-      "docs/**/*.md": "allow"
+      "docs/**/*.md": "allow",
+      "src/**": "allow",
+      "tests/**": "allow"
     },
     "edit": {
       "*": "allow"
