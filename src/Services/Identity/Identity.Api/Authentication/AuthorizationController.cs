@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Application.Administration;
 using Identity.Application.Authentication;
 using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.Authentication;
@@ -50,6 +51,11 @@ public sealed class AuthorizationController(LoginFlow loginFlow) : ControllerBas
 
         var principal = new ClaimsPrincipal(identity);
         principal.SetScopes(request.GetScopes());
+        if (principal.HasScope(AdminAccess.Scope))
+        {
+            principal.SetResources(AdminAccess.Audience);
+        }
+
         ct.ThrowIfCancellationRequested();
         return SignIn(principal, OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
     }

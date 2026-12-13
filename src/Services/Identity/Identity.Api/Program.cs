@@ -48,7 +48,8 @@ internal static class Program
         app.UseStatusCodePages(async context =>
         {
             HttpContext http = context.HttpContext;
-            if (http.Request.Path.StartsWithSegments("/identity"))
+            if (http.Request.Path.StartsWithSegments("/identity") ||
+                http.Request.Path.StartsWithSegments("/internal/admin/accounts/search"))
             {
                 bool clientError = http.Response.StatusCode is >= 400 and < 500;
                 await ApiProblem.WriteAsync(http,

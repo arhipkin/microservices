@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Identity.Application.Administration;
 using Identity.Application.Authentication;
 using Mediator;
 using Microsoft.AspNetCore.Authentication;
@@ -39,7 +40,7 @@ public sealed class UserInfoController(ISender sender) : ControllerBase
             ?? principal.FindFirst(ClaimTypes.NameIdentifier)?.Value;
         string? sessionId = principal.FindFirst(IdentitySessionDefaults.SessionIdClaim)?.Value;
         string? version = principal.FindFirst(IdentitySessionDefaults.RevocationVersionClaim)?.Value;
-        if (subject is null
+        if (principal.HasAudience(AdminAccess.Audience) || subject is null
             || !Guid.TryParse(sessionId, out Guid parsedSession)
             || !Guid.TryParse(version, out Guid parsedVersion))
         {

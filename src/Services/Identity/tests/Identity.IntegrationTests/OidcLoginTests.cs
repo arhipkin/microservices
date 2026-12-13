@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Identity.IntegrationTests;
 
-public sealed class OidcLoginTests
+public sealed partial class OidcLoginTests
 {
     private const string Email = "oidc@example.org";
     private const string Password = "Original1!";
@@ -1244,14 +1244,14 @@ public sealed class OidcLoginTests
     }
 
     private static string AuthorizePathOf(string state, string nonce, string challenge,
-        string? client = null, string? redirect = null, string? challengeMethod = "S256")
+        string? client = null, string? redirect = null, string? challengeMethod = "S256", string scope = "openid")
     {
         return QueryHelpers.AddQueryString(AuthorizePath, new Dictionary<string, string?>
         {
             ["client_id"] = client ?? IdentityFixture.TestClientId,
             ["redirect_uri"] = redirect ?? IdentityFixture.TestRedirectUri,
             ["response_type"] = "code",
-            ["scope"] = "openid",
+            ["scope"] = scope,
             ["state"] = state,
             ["nonce"] = nonce,
             ["code_challenge"] = challenge,

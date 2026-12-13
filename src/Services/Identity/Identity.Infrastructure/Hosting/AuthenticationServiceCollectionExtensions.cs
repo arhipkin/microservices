@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Identity.Application.Administration;
 using Identity.Application.Authentication;
 using Identity.Infrastructure.Authentication;
 using Identity.Infrastructure.Configuration;
@@ -25,12 +26,18 @@ public static class AuthenticationServiceCollectionExtensions
                 "Oidc:AuthorizationCodeLifetime must be positive.")
             .Validate(options => options.AccessTokenLifetime > TimeSpan.Zero,
                 "Oidc:AccessTokenLifetime must be positive.")
+            .Validate(options => options.AdminAccessTokenLifetime > TimeSpan.Zero,
+                "Oidc:AdminAccessTokenLifetime must be positive.")
             .Validate(options => options.SessionLifetime > TimeSpan.Zero,
                 "Oidc:SessionLifetime must be positive.")
             .Validate(options => options.Clients.All(client => client.IsValid()),
                 "Each Oidc:Clients entry needs a client id and absolute redirect URIs.")
             .Validate(options => options.Clients.Select(client => client.ClientId).Distinct(StringComparer.Ordinal)
                 .Count() == options.Clients.Count, "Oidc:Clients must have distinct client ids.")
+            .Validate(options => options.AdminClient is null ||
+                (options.AdminClient.IsValidConfidentialClient() &&
+                 !options.Clients.Any(client => options.IsAdminClient(client.ClientId))),
+                "Oidc:AdminClient requires a distinct client id, a secret and HTTPS redirect URIs.")
             .ValidateOnStart();
         services.AddSessionRevocation(config);
         services.AddScoped<IAuthenticationStore, AuthenticationStore>();
@@ -83,7 +90,7 @@ public static class AuthenticationServiceCollectionExtensions
                 options.AllowAuthorizationCodeFlow();
                 options.RequireProofKeyForCodeExchange();
                 options.Configure(settings => settings.CodeChallengeMethods.Remove(OpenIddictConstants.CodeChallengeMethods.Plain));
-                options.RegisterScopes(OpenIddictConstants.Scopes.OpenId);
+                options.RegisterScopes(OpenIddictConstants.Scopes.OpenId, AdminAccess.Scope);
                 var aspnet = options.UseAspNetCore()
                     .EnableAuthorizationEndpointPassthrough()
                     .EnableUserInfoEndpointPassthrough();

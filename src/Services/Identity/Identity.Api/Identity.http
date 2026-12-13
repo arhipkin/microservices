@@ -1,5 +1,6 @@
 @identityUrl = http://localhost:5081
 @gatewayUrl = http://localhost:5080
+@internalHttpsUrl = https://localhost:7081
 @clientId = swagger-ui
 @redirectUri = http://localhost:5080/swagger/oauth2-redirect.html
 
@@ -60,3 +61,20 @@ GET {{identityUrl}}/health/ready
 
 ### OpenAPI document (Development only)
 GET {{identityUrl}}/openapi/v1.json
+
+### Search with an admin access token supplied by the local client environment
+POST {{internalHttpsUrl}}/internal/admin/accounts/search
+Authorization: Bearer {{adminAccessToken}}
+Content-Type: application/json
+
+{
+  "email": "reader@example.org"
+}
+
+### Search without an admin access token (401)
+POST {{internalHttpsUrl}}/internal/admin/accounts/search
+Content-Type: application/json
+
+{
+  "email": "reader@example.org"
+}

@@ -1,3 +1,4 @@
+using Identity.Api.Administration;
 using Identity.Api.Authentication;
 using Identity.Api.Logout;
 using Identity.Api.Middleware;
@@ -31,7 +32,8 @@ internal static class HttpApiServiceCollectionExtensions
                 options.AddOperationTransformer((operation, context, _) =>
                 {
                     if (context.Description.ActionDescriptor is ControllerActionDescriptor action &&
-                        action.ControllerTypeInfo.AsType() == typeof(UserInfoController))
+                        (action.ControllerTypeInfo.AsType() == typeof(UserInfoController) ||
+                         action.ControllerTypeInfo.AsType() == typeof(AdminAccountsController)))
                     {
                         operation.Security ??= [];
                         operation.Security.Add(new OpenApiSecurityRequirement
