@@ -1,4 +1,7 @@
+using System.Net.Http.Headers;
+using Identity.Application.Administration;
 using Identity.Infrastructure.Configuration;
+using Microsoft.AspNetCore;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
@@ -29,22 +32,49 @@ internal sealed class TrustedOidcClientHandler(IOptions<OidcOptions> oidc) :
         {
             context.Reject(OpenIddictConstants.Errors.InvalidRequest, "The client or redirect URI is not registered.");
         }
-
-        return ValueTask.CompletedTask;
-    }
-
-    public ValueTask HandleAsync(ValidateTokenRequestContext context)
-    {
-        if (context.Request.IsAuthorizationCodeGrantType() && context.Request.ClientId is { Length: > 0 } clientId &&
-            !IsTrusted(clientId, context.Request.RedirectUri))
+        else if (context.Request.HasScope(AdminAccess.Scope) && !oidc.Value.IsAdminClient(context.Request.ClientId))
         {
-            context.Reject(OpenIddictConstants.Errors.InvalidGrant, "The client or redirect URI is not registered.");
+            context.Reject(OpenIddictConstants.Errors.InvalidScope, "The client cannot request this scope.");
         }
 
         return ValueTask.CompletedTask;
     }
 
-    private bool IsTrusted(string clientId, string? redirectUri) => oidc.Value.Clients.Any(client =>
-        string.Equals(client.ClientId, clientId, StringComparison.Ordinal) &&
-        client.RedirectUris.Contains(redirectUri, StringComparer.Ordinal));
+    public async ValueTask HandleAsync(ValidateTokenRequestContext context)
+    {
+        if (!context.Request.IsAuthorizationCodeGrantType() || context.Request.ClientId is not { Length: > 0 } clientId)
+        {
+            return;
+        }
+
+        if (!IsTrusted(clientId, context.Request.RedirectUri))
+        {
+            context.Reject(OpenIddictConstants.Errors.InvalidGrant, "The client or redirect URI is not registered.");
+        }
+        else if (oidc.Value.IsAdminClient(clientId))
+        {
+            HttpRequest? request = context.Transaction.GetHttpRequest();
+            if (request?.IsHttps != true)
+            {
+                context.Reject(OpenIddictConstants.Errors.InvalidRequest, "This client requires HTTPS.");
+            }
+            else if (!AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) ||
+                !header.Scheme.Equals("Basic", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(header.Parameter) ||
+                !request.HasFormContentType || HasBodyCredentials(await request.ReadFormAsync(context.CancellationToken)))
+            {
+                context.Reject(OpenIddictConstants.Errors.InvalidClient, "This client must use client_secret_basic.");
+            }
+        }
+    }
+
+    private static bool HasBodyCredentials(IFormCollection form) =>
+        form.ContainsKey(OpenIddictConstants.Parameters.ClientId) ||
+        form.ContainsKey(OpenIddictConstants.Parameters.ClientSecret) ||
+        form.ContainsKey(OpenIddictConstants.Parameters.ClientAssertion) ||
+        form.ContainsKey(OpenIddictConstants.Parameters.ClientAssertionType);
+
+    private bool IsTrusted(string clientId, string? redirectUri) => oidc.Value.IsAdminClient(clientId)
+        ? oidc.Value.AdminClient!.RedirectUris.Contains(redirectUri, StringComparer.Ordinal)
+        : oidc.Value.Clients.Any(client => string.Equals(client.ClientId, clientId, StringComparison.Ordinal) &&
+            client.RedirectUris.Contains(redirectUri, StringComparer.Ordinal));
 }

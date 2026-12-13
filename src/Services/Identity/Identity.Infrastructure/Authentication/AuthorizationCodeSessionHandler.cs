@@ -1,6 +1,9 @@
+using Identity.Application.Administration;
 using Identity.Application.Authentication;
+using Identity.Infrastructure.Configuration;
 using Mediator;
 using Microsoft.AspNetCore;
+using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
 using OpenIddict.Server;
 using static OpenIddict.Server.OpenIddictServerEvents;
@@ -8,7 +11,7 @@ using static OpenIddict.Server.OpenIddictServerHandlers;
 
 namespace Identity.Infrastructure.Authentication;
 
-internal sealed class AuthorizationCodeSessionHandler(ISender sender)
+internal sealed class AuthorizationCodeSessionHandler(ISender sender, IOptions<OidcOptions> oidc)
     : IOpenIddictServerHandler<ValidateTokenRequestContext>, IOpenIddictServerHandler<ProcessSignInContext>
 {
     private const string SessionExpiryKey = "Identity.Oidc.SessionExpiration";
@@ -33,6 +36,12 @@ internal sealed class AuthorizationCodeSessionHandler(ISender sender)
         }
 
         var principal = context.AuthorizationCodePrincipal;
+        if (principal?.HasScope(AdminAccess.Scope) == true && !oidc.Value.IsAdminClient(context.Request.ClientId))
+        {
+            context.Reject(OpenIddictConstants.Errors.InvalidGrant, "The client is no longer allowed to request this scope.");
+            return;
+        }
+
         string? sessionId = principal?.GetClaim(IdentitySessionDefaults.SessionIdClaim);
         string? version = principal?.GetClaim(IdentitySessionDefaults.RevocationVersionClaim);
         if (!Guid.TryParse(sessionId, out Guid parsedSession)
@@ -65,9 +74,12 @@ internal sealed class AuthorizationCodeSessionHandler(ISender sender)
     {
         if (context.AccessTokenPrincipal is { } token &&
             context.Transaction.Properties.TryGetValue(SessionExpiryKey, out object? value) &&
-            value is DateTimeOffset expires && (token.GetExpirationDate() is not { } expiration || expires < expiration))
+            value is DateTimeOffset expires)
         {
-            token.SetExpirationDate(expires);
+            DateTimeOffset? expiration = token.HasScope(AdminAccess.Scope)
+                ? token.GetCreationDate() + oidc.Value.AdminAccessTokenLifetime
+                : token.GetExpirationDate();
+            token.SetExpirationDate(expiration is { } limit && limit < expires ? limit : expires);
         }
 
         return ValueTask.CompletedTask;

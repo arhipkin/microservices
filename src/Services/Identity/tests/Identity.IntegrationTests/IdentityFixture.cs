@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Npgsql;
+using OpenIddict.Server;
 
 namespace Identity.IntegrationTests;
 
@@ -32,14 +33,16 @@ internal sealed class IdentityFixture : IAsyncDisposable
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase = null,
         TimeSpan? authorizationCodeLifetime = null, TimeSpan? sessionLifetime = null,
         TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null,
-        ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null)
+        ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
+        IReadOnlyDictionary<string, string?>? extraConfiguration = null,
+        Action<OpenIddictServerOptions>? configureOidc = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
-                lockoutDuration, revocationStore, redisConnectionString, ct);
+                lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, ct);
             return fixture;
         }
         catch
@@ -85,7 +88,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
         Func<IServiceProvider, CancellationToken, Task>? initializeDatabase,
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
-        string? redisConnectionString, CancellationToken ct)
+        string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
+        Action<OpenIddictServerOptions>? configureOidc, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -175,6 +179,12 @@ internal sealed class IdentityFixture : IAsyncDisposable
         }
 
         builder.Configuration.AddInMemoryCollection(configuration);
+        builder.Configuration.AddInMemoryCollection(extraConfiguration);
+        if (configureOidc is not null)
+        {
+            builder.Services.Configure(configureOidc);
+        }
+
         if (interceptor is not null)
         {
             if (postgres)

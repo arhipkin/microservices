@@ -7,8 +7,13 @@ internal sealed class OidcOptions
     public string? Issuer { get; init; }
     public TimeSpan AuthorizationCodeLifetime { get; init; } = TimeSpan.FromMinutes(5);
     public TimeSpan AccessTokenLifetime { get; init; } = TimeSpan.FromMinutes(15);
+    public TimeSpan AdminAccessTokenLifetime { get; init; } = TimeSpan.FromMinutes(15);
     public TimeSpan SessionLifetime { get; init; } = TimeSpan.FromHours(8);
     public IList<OidcClientOptions> Clients { get; init; } = [];
+    public OidcAdminClientOptions? AdminClient { get; init; }
+
+    public bool IsAdminClient(string? clientId) => AdminClient is { } admin &&
+        string.Equals(admin.ClientId, clientId, StringComparison.Ordinal);
 
     public static bool IsPublicOrigin(string? value, bool allowHttp)
     {
@@ -20,7 +25,7 @@ internal sealed class OidcOptions
     }
 }
 
-internal sealed class OidcClientOptions
+internal class OidcClientOptions
 {
     public string? ClientId { get; init; }
     public IList<string> RedirectUris { get; init; } = [];

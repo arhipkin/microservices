@@ -1,3 +1,4 @@
+using Identity.Application.Administration;
 using Identity.Infrastructure.Configuration;
 using Microsoft.Extensions.Options;
 using OpenIddict.Abstractions;
@@ -11,7 +12,7 @@ internal sealed class OpenIddictClientSeeder(
 {
     public async Task StartAsync(CancellationToken cancellationToken)
     {
-        if (oidc.Value.Clients.Count == 0)
+        if (oidc.Value.Clients.Count == 0 && oidc.Value.AdminClient is null)
         {
             return;
         }
@@ -20,7 +21,10 @@ internal sealed class OpenIddictClientSeeder(
         {
             await using AsyncServiceScope scope = scopes.CreateAsyncScope();
             var manager = scope.ServiceProvider.GetRequiredService<IOpenIddictApplicationManager>();
-            foreach (OidcClientOptions client in oidc.Value.Clients)
+            IEnumerable<OidcClientOptions> clients = oidc.Value.AdminClient is { } admin
+                ? oidc.Value.Clients.Append(admin)
+                : oidc.Value.Clients;
+            foreach (OidcClientOptions client in clients)
             {
                 OpenIddictApplicationDescriptor descriptor = CreateDescriptor(client);
                 object? existing = await manager.FindByClientIdAsync(client.ClientId!, cancellationToken);
@@ -46,10 +50,12 @@ internal sealed class OpenIddictClientSeeder(
 
     private static OpenIddictApplicationDescriptor CreateDescriptor(OidcClientOptions client)
     {
+        var admin = client as OidcAdminClientOptions;
         var descriptor = new OpenIddictApplicationDescriptor
         {
             ClientId = client.ClientId!,
-            ClientType = OpenIddictConstants.ClientTypes.Public,
+            ClientType = admin is null ? OpenIddictConstants.ClientTypes.Public : OpenIddictConstants.ClientTypes.Confidential,
+            ClientSecret = admin?.ClientSecret,
             ConsentType = null,
             Permissions =
             {
@@ -63,6 +69,11 @@ internal sealed class OpenIddictClientSeeder(
                 OpenIddictConstants.Requirements.Features.ProofKeyForCodeExchange,
             },
         };
+        if (admin is not null)
+        {
+            descriptor.Permissions.Add(OpenIddictConstants.Permissions.Prefixes.Scope + AdminAccess.Scope);
+        }
+
         foreach (string uri in client.RedirectUris)
         {
             descriptor.RedirectUris.Add(new Uri(uri));

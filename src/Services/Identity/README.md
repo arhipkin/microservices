@@ -48,7 +48,7 @@ Identity публикует OpenID Connect Discovery, Authorization Code + PKCE 
 
 БД Identity — источник истины для состояния сессии. Если задан `SessionRevocation__RedisConnectionString`, Identity кэширует в Redis только отметки о подтверждённом завершении сессий (`SessionRevocation__MarkerLifetime`, по умолчанию 8 часов). Локально Redis не требуется: без строки подключения отметки не кэшируются, а проверка идёт по БД.
 
-После подтверждённой фиксации выхода в БД Identity пишет отметку best-effort; ошибка Redis логируется и не отменяет выход. При промахе или недоступности Redis состояние проверяется по БД. Для действительного bearer-токена известная отметка даёт `401`, а невозможность проверки при недоступной БД — `503` без данных пользователя. Те же правила применяются к cookie, обмену кода и будущему Admin API.
+После подтверждённой фиксации выхода в БД Identity пишет отметку best-effort; ошибка Redis логируется и не отменяет выход. При промахе или недоступности Redis состояние проверяется по БД. Для действительного bearer-токена известная отметка даёт `401`, а невозможность проверки при недоступной БД — `503` без данных пользователя. Те же правила применяются к cookie, обмену кода и Admin API.
 
 ## Назначение первого администратора
 
@@ -61,6 +61,14 @@ dotnet run --project src/Services/Identity/Identity.Api -- assign-administrator 
 В развёрнутой среде запустите `dotnet Identity.Api.dll assign-administrator "<accountId>"` из каталога приложения с конфигурацией целевого развёртывания Identity, включая его подключение к БД. Команда завершается после одной операции и не запускает HTTP-сервер.
 
 Код выхода `0` означает, что роль `Administrator` назначена или уже была назначена. В остальных случаях код ненулевой. Новый аудит создаётся только при изменении роли и сохраняется вместе с назначением; Correlation ID успешной операции выводится командой и записывается в аудит.
+
+## Поиск учётной записи через Admin API
+
+Настройте отдельный серверный OAuth-клиент через `Oidc__AdminClient__ClientId`, точный HTTPS callback через `Oidc__AdminClient__RedirectUris__0` и секрет через `Oidc__AdminClient__ClientSecret`. Передайте секрет через защищённую конфигурацию Identity и клиента. Если секция клиента не задана, административные токены не выдаются. Для локальной проверки HTTPS на внутреннем адресе Identity добавьте к запуску `-- --urls "http://localhost:5081;https://localhost:7081"` и настройте доверенный сертификат разработки ASP.NET Core.
+
+1. Откройте `/connect/authorize` с ID этого клиента, его callback, `scope=openid identity.admin` и PKCE `S256`. Войдите с подтверждённой учётной записью администратора, назначенного командой выше.
+2. Сервер клиента обменивает код на `/connect/token` **по HTTPS**, используя `client_secret_basic` и исходный `code_verifier`. Токен для `identity-admin` действует до 15 минут (`Oidc__AdminAccessTokenLifetime`) и не дольше исходной сессии.
+3. Отправьте `POST /internal/admin/accounts/search` **напрямую в Identity**, с `Authorization: Bearer …` и телом `{"email":"reader@example.org"}`. Ответ содержит `accountId` и `emailConfirmed`. Повторите поиск после подтверждения: меняется только `emailConfirmed`. Примеры запросов — в [Identity.http](Identity.Api/Identity.http), коды ошибок — в [спецификации Admin API](../../../docs/specifications/internal-admin-api.md#первый-сценарий-mvp-диагностика-входа).
 
 ## Миграции и PostgreSQL
 

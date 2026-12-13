@@ -12,8 +12,6 @@ internal sealed class AdministratorAssignmentStore(
     TimeProvider clock)
     : IAdministratorAssignmentStore
 {
-    private const string RoleName = "Administrator";
-
     public async Task<AssignAdministratorResult> AssignAsync(string accountId, Guid correlationId, CancellationToken ct)
     {
         // The two Identity managers and the audit share this scoped context, but save separately.
@@ -30,18 +28,19 @@ internal sealed class AdministratorAssignmentStore(
         }
 
         ct.ThrowIfCancellationRequested();
-        if (await users.IsInRoleAsync(account, RoleName))
+        if (await users.IsInRoleAsync(account, AdminAccess.Role))
         {
             return AssignAdministratorResult.AlreadyAssigned;
         }
 
-        if (!await roles.RoleExistsAsync(RoleName) && !(await roles.CreateAsync(new IdentityRole(RoleName))).Succeeded)
+        if (!await roles.RoleExistsAsync(AdminAccess.Role) &&
+            !(await roles.CreateAsync(new IdentityRole(AdminAccess.Role))).Succeeded)
         {
             return AssignAdministratorResult.Failed;
         }
 
         ct.ThrowIfCancellationRequested();
-        if (!(await users.AddToRoleAsync(account, RoleName)).Succeeded)
+        if (!(await users.AddToRoleAsync(account, AdminAccess.Role)).Succeeded)
         {
             return AssignAdministratorResult.Failed;
         }
