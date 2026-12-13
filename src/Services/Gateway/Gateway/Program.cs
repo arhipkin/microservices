@@ -1,5 +1,4 @@
-using Gateway.Middleware;
-using Gateway.Proxy;
+using Gateway.Hosting;
 
 namespace Gateway;
 
@@ -15,29 +14,11 @@ internal static class Program
     {
         bool requireHttps = !builder.Environment.IsDevelopment();
         builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
-        builder.Services.AddIdentityProxy(requireHttps, configureProxy);
+        builder.Services.AddGatewayEdge(requireHttps, configureProxy);
 
         WebApplication app = builder.Build();
 
-        app.UseMiddleware<CorrelationIdMiddleware>();
-
-        if (requireHttps)
-        {
-            app.Use(async (context, next) =>
-            {
-                if (!context.Request.IsHttps)
-                {
-                    context.Response.StatusCode = StatusCodes.Status400BadRequest;
-                    return;
-                }
-
-                await next(context);
-            });
-        }
-
-        app.UseRouting();
-        app.UseCors();
-        app.MapReverseProxy();
+        app.MapGatewayEdge(requireHttps);
         return app;
     }
 }

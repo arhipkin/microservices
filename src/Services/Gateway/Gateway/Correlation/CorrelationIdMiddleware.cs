@@ -1,4 +1,4 @@
-namespace Gateway.Middleware;
+namespace Gateway.Correlation;
 
 internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
 {

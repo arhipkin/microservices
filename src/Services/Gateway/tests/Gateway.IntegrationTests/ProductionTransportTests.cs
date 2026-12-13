@@ -35,6 +35,7 @@ public sealed class ProductionTransportTests
             "--environment", "Production",
             "--urls", "http://127.0.0.1:0",
             "--Identity:Address", "https://identity.example",
+            .. GatewayFixture.RateLimitArguments(),
         ]));
         await app.StartAsync();
         using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
@@ -63,6 +64,7 @@ public sealed class ProductionTransportTests
         var gatewayBuilder = WebApplication.CreateBuilder([
             "--environment", "Production",
             "--Identity:Address", identity.Urls.Single(),
+            .. GatewayFixture.RateLimitArguments(),
         ]);
         gatewayBuilder.WebHost.ConfigureKestrel(options =>
             options.Listen(IPAddress.Loopback, 0, endpoint => endpoint.UseHttps(certificate)));

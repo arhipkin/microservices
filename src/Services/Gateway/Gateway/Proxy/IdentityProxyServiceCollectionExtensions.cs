@@ -1,4 +1,5 @@
-using Gateway.Middleware;
+using Gateway.Correlation;
+using Gateway.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.Net.Http.Headers;
 using Yarp.ReverseProxy.Configuration;
@@ -36,7 +37,8 @@ internal static class IdentityProxyServiceCollectionExtensions
                     PublicRoute("register", "/identity/register", HttpMethods.Post),
                     PublicRoute("confirm-email", "/identity/confirm-email", HttpMethods.Get),
                     PublicRoute("resend-confirmation", "/identity/resend-confirmation", HttpMethods.Post),
-                    PublicRoute("login", "/identity/login", HttpMethods.Get, HttpMethods.Post),
+                    PublicRoute("login-page", "/identity/login", HttpMethods.Get),
+                    PublicRoute("login", "/identity/login", HttpMethods.Post),
                     PublicRoute("logout", "/identity/logout", HttpMethods.Get, HttpMethods.Post),
                     PublicRoute("discovery", "/.well-known/openid-configuration", HttpMethods.Get),
                     PublicRoute("jwks", "/.well-known/jwks", HttpMethods.Get),
@@ -75,6 +77,7 @@ internal static class IdentityProxyServiceCollectionExtensions
             RouteId = id,
             ClusterId = IdentityCluster,
             CorsPolicy = PublicCors,
+            RateLimiterPolicy = GatewayRateLimits.Policies.Contains(id) ? id : null,
             Match = new RouteMatch { Path = path, Methods = methods },
         };
     }

@@ -1,6 +1,6 @@
 # Gateway
 
-YARP проксирует только публичные маршруты Identity, сохраняя метод, путь, параметры запроса и ответ Identity. Внутренний Admin API через Gateway возвращает `404`. Список маршрутов задан в [IdentityProxyServiceCollectionExtensions.cs](Gateway/Proxy/IdentityProxyServiceCollectionExtensions.cs); для JWKS используется стандартный путь OpenIddict `/.well-known/jwks`, который Identity публикует в Discovery.
+`Gateway` — один исполняемый проект ASP.NET Core. Маршрутизация, корреляция и лимиты организованы в каталогах `Proxy`, `Correlation` и `RateLimiting`, а HTTP-конвейер настраивается в `Hosting`. YARP проксирует только публичные маршруты Identity, сохраняя метод, путь, параметры запроса и ответ Identity. Внутренний Admin API через Gateway возвращает `404`. Список маршрутов задан в [IdentityProxyServiceCollectionExtensions.cs](Gateway/Proxy/IdentityProxyServiceCollectionExtensions.cs); для JWKS используется `/.well-known/jwks`, который Identity публикует в Discovery.
 
 ## Correlation ID
 
@@ -33,9 +33,13 @@ Discovery передаётся в Identity. Preflight обслуживается
 
 Настройте в Identity публичный origin Gateway для issuer, адресов в Discovery и ссылок подтверждения. YARP передаёт исходные host и scheme в `X-Forwarded-Host` и `X-Forwarded-Proto`. При обработке этих заголовков Identity должен доверять только известным прокси.
 
-## Ограничения текущего этапа
+## Rate Limiting
 
-Rate Limiting ещё не реализован: числовые лимиты и профиль нагрузки не утверждены ([ARCHITECTURE.md, §6.2](../../../ARCHITECTURE.md)).
+Для POST-регистрации, входа и повторной отправки подтверждения применяются независимые фиксированные окна на каждой реплике Gateway. При исчерпании квоты Gateway возвращает `429` и `Retry-After` без запроса к Identity.
+
+Задайте `Gateway:RateLimits:<операция>:PermitLimit` и `Gateway:RateLimits:<операция>:Window` (`hh:mm:ss`) для `register`, `login` и `resend-confirmation`. Например, ключ переменной окружения для окна входа — `Gateway__RateLimits__login__Window`. Значения в `appsettings.Development.json` предназначены для локального запуска; рабочие пороги подбираются по нагрузке. Изменения политики применяются после перезапуска.
+
+По умолчанию ключ лимита использует IP соединения. Если перед Gateway стоит доверенный прокси, задайте его IP в `Gateway:Forwarding:KnownProxies` (например, переменной `Gateway__Forwarding__KnownProxies__0`). Gateway учитывает `X-Forwarded-For` только от этих прокси и обрабатывает один переход. Прокси должен формировать заголовок из фактического адреса клиента.
 
 ## Проверки
 
