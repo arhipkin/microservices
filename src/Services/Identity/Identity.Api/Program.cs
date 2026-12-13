@@ -5,6 +5,8 @@ using Identity.Application.Registration;
 using Identity.Hosting;
 using Identity.Infrastructure.Hosting;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 using Scalar.AspNetCore;
 
 namespace Identity;
@@ -29,6 +31,9 @@ internal static class Program
         bool development = builder.Environment.IsDevelopment();
 
         builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService("Identity"))
+            .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation());
         builder.Services.AddSingleton(TimeProvider.System);
         builder.Services.AddMediator(options =>
         {

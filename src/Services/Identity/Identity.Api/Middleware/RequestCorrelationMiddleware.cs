@@ -3,7 +3,7 @@ using Identity.Application.Registration;
 
 namespace Identity.Api.Middleware;
 
-internal sealed class RequestCorrelationMiddleware(RequestDelegate next, ILogger<RequestCorrelationMiddleware> logger)
+internal sealed partial class RequestCorrelationMiddleware(RequestDelegate next, ILogger<RequestCorrelationMiddleware> logger)
 {
     private static readonly object _key = new();
 
@@ -26,6 +26,10 @@ internal sealed class RequestCorrelationMiddleware(RequestDelegate next, ILogger
         context.Items[_key] = new RequestCorrelation(correlationId, activity?.Id, activity?.TraceStateString);
 
         using IDisposable? scope = logger.BeginScope(new Dictionary<string, object> { ["correlation.id"] = supplied });
+        LogRequestReceived(logger);
         await next(context);
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "HTTP request received")]
+    private static partial void LogRequestReceived(ILogger logger);
 }

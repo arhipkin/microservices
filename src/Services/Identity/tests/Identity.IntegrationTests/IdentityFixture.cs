@@ -2,6 +2,7 @@ using Identity.Application.Authentication;
 using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
@@ -36,14 +37,16 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? accessTokenLifetime = null, int? failedLoginLimit = null, TimeSpan? lockoutDuration = null,
         ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
         IReadOnlyDictionary<string, string?>? extraConfiguration = null,
-        Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null)
+        Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null,
+        Action<WebApplicationBuilder>? configureLoopback = null)
     {
         var fixture = new IdentityFixture();
         try
         {
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
-                lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher, ct);
+                lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher,
+                configureLoopback, ct);
             return fixture;
         }
         catch
@@ -90,14 +93,23 @@ internal sealed class IdentityFixture : IAsyncDisposable
         TimeSpan? authorizationCodeLifetime, TimeSpan? sessionLifetime, TimeSpan? accessTokenLifetime,
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
         string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
-        Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher, CancellationToken ct)
+        Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher,
+        Action<WebApplicationBuilder>? configureLoopback, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(Program).Assembly.GetName().Name,
             EnvironmentName = "Development",
         });
-        builder.WebHost.UseTestServer();
+        if (configureLoopback is null)
+        {
+            builder.WebHost.UseTestServer();
+        }
+        else
+        {
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            configureLoopback(builder);
+        }
         builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
         bool postgres = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
         var configuration = new Dictionary<string, string?>
@@ -232,7 +244,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         }
 
         await _app.StartAsync(ct);
-        Client = _app.GetTestClient();
+        Client = configureLoopback is null ? _app.GetTestClient() : new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
     }
 
     private static async Task ExecutePostgresAsync(string sql, CancellationToken ct)

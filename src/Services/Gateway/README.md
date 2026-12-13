@@ -6,6 +6,8 @@
 
 Gateway принимает ровно одно значение `X-Correlation-ID` в формате UUID (`D`, 36 символов) и сохраняет его регистр. Если значение отсутствует или недопустимо, Gateway генерирует UUID. Итоговый ID записывается в logging scope, передаётся в Identity и возвращается клиенту, включая `404`. Публичный CORS разрешает браузерному коду прочитать заголовок ответа.
 
+Для диагностики найдите значение `correlation.id` из заголовка ответа в JSON-логах Gateway и Identity. В обоих сервисах запись `HTTP request received` создаётся в этом контексте. W3C Trace Context распространяется отдельно: OpenTelemetry инструментирует входящий HTTP в обоих сервисах и исходящий HTTP-вызов YARP в Gateway.
+
 ## Локальный запуск
 
 Из корня репозитория с .NET 10 SDK:
@@ -48,3 +50,9 @@ dotnet test src/Services/Gateway/Gateway.sln
 ```
 
 Тесты поднимают Gateway и тестовый upstream на временных loopback-портах, проверяют публичные методы, отсутствие Admin API, CORS, запрет HTTP в production и успешное проксирование по HTTPS с проверкой сертификатов на обоих соединениях. Реальный OIDC-вход проверяется при локальной приёмке с Identity.
+
+Сквозная проверка корреляции запускает Gateway и реальный Identity по HTTP и сопоставляет ответ, контексты логов и W3C Trace Context:
+
+```bash
+dotnet test src/Services/Identity/tests/Identity.IntegrationTests --filter FullyQualifiedName~GatewayCorrelationTests
+```

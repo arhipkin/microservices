@@ -1,4 +1,6 @@
 using Gateway.Hosting;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
 
 namespace Gateway;
 
@@ -14,6 +16,9 @@ internal static class Program
     {
         bool requireHttps = !builder.Environment.IsDevelopment();
         builder.Logging.AddJsonConsole(options => options.IncludeScopes = true);
+        builder.Services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddService("Gateway"))
+            .WithTracing(tracing => tracing.AddAspNetCoreInstrumentation().AddHttpClientInstrumentation());
         builder.Services.AddGatewayEdge(requireHttps, configureProxy);
 
         WebApplication app = builder.Build();
