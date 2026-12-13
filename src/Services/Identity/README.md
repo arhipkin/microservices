@@ -89,7 +89,30 @@ dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastruct
 dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase
 ```
 
-Реплики не применяют миграции при старте. Для PostgreSQL передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации и выполните `dotnet ef database update --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase` отдельным шагом релиза. Для запуска вне `Development` укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
+### Шаг выпуска PostgreSQL
+
+1. Возьмите опубликованный артефакт `Identity.Api` той же версии, которую будете запускать. Запустите команду **один раз на целевое развёртывание**, из каталога артефакта, до запуска новых реплик. Передайте `ConnectionStrings__PostgreSql` из защищённой конфигурации шага; используйте учётную запись с правами на изменение схемы целевой БД. Для команды не нужны EF CLI, Kafka, Redis или сертификаты Identity.
+
+   ```bash
+   dotnet Identity.Api.dll migrate-postgresql
+   ```
+
+2. Продолжайте выпуск только при коде `0`: схема актуальна. Код `1` останавливает выпуск — выясните причину, проверьте состояние БД и только после исправления повторите шаг. Например, в shell-сценарии выпуска используйте `dotnet Identity.Api.dll migrate-postgresql || exit $?` перед операцией запуска реплик. У реплик обычный запуск (`dotnet Identity.Api.dll`): они не применяют миграции и должны получать собственную строку подключения к той же БД.
+
+Если миграция несовместима со старой версией, до шага миграции остановите старые реплики в плановое окно обслуживания. Новую версию запускайте только после успеха. Перед изменением схемы подготовьте резервную копию и план восстановления; возврат исполняемого артефакта сам по себе не откатывает схему. См. [ADR-0006](../../../docs/adr/0006-identity-ef-core-migrations.md).
+
+Отдельная проверка шага выпуска (из корня репозитория):
+
+```bash
+IDENTITY_TEST_POSTGRES='<строка подключения к тестовой БД>' \
+  dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~PostgresMigrationTests
+```
+
+Проверка создаёт временные схемы в тестовой БД, запускает команду с соединением только для чтения и с разрешённой записью, затем проверяет готовность Identity и регистрацию. Отдельно проверяет, что обычный запуск на пустой схеме не создаёт таблицы. После появления первого выпущенного релиза дополнительно проверяйте обновление с предыдущей выпущенной схемы своего провайдера.
+
+### Запуск реплик вне Development
+
+Укажите HTTPS-адрес Gateway в `Confirmation__GatewayOrigin`, настройте HTTPS для Identity и задайте `DataProtection__ApplicationName` (общее имя для реплик одного развёртывания), `DataProtection__CertificatePath` и `DataProtection__CertificatePassword` для PFX с закрытым RSA-ключом. Кольцо ключей хранится в PostgreSQL, его записи шифруются сертификатом.
 
 Вне `Development` укажите также `Oidc__Issuer` (публичный HTTPS origin Gateway) и передайте OpenIddict два отдельных PFX с закрытыми ключами: `Oidc__SigningCertificatePath` / `Oidc__SigningCertificatePassword` и `Oidc__EncryptionCertificatePath` / `Oidc__EncryptionCertificatePassword`. Все реплики одного развёртывания используют те же сертификаты; ключ Data Protection отличается от обоих ([ADR-0005](../../../docs/adr/0005-openiddict-production-certificates.md)). Для развёртывания используйте ASP.NET Core runtime 10.0.16 или более свежий патч .NET 10.
 
