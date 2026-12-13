@@ -37,7 +37,7 @@ Discovery передаётся в Identity. Preflight обслуживается
 
 ## Rate Limiting
 
-Для POST-регистрации, входа и повторной отправки подтверждения применяются независимые фиксированные окна на каждой реплике Gateway. При исчерпании квоты Gateway возвращает `429` и `Retry-After` без запроса к Identity.
+Для `POST /identity/register`, `POST /identity/login` и `POST /identity/resend-confirmation` применяются независимые фиксированные окна на каждой реплике Gateway. `GET /identity/login` не расходует квоту и остаётся доступен после её исчерпания. При отклонении запроса Gateway возвращает `429` без обращения к Identity и добавляет `Retry-After`, если время ожидания известно.
 
 Задайте `Gateway:RateLimits:<операция>:PermitLimit` и `Gateway:RateLimits:<операция>:Window` (`hh:mm:ss`) для `register`, `login` и `resend-confirmation`. Например, ключ переменной окружения для окна входа — `Gateway__RateLimits__login__Window`. Значения в `appsettings.Development.json` предназначены для локального запуска; рабочие пороги подбираются по нагрузке. Изменения политики применяются после перезапуска.
 
@@ -49,7 +49,7 @@ Discovery передаётся в Identity. Preflight обслуживается
 dotnet test src/Services/Gateway/Gateway.sln
 ```
 
-Тесты поднимают Gateway и тестовый upstream на временных loopback-портах, проверяют публичные методы, отсутствие Admin API, CORS, запрет HTTP в production и успешное проксирование по HTTPS с проверкой сертификатов на обоих соединениях. Реальный OIDC-вход проверяется при локальной приёмке с Identity.
+Тесты поднимают Gateway и тестовый upstream на временных loopback-портах, проверяют публичные методы, отсутствие Admin API, CORS, запрет HTTP в production и успешное проксирование по HTTPS с проверкой сертификатов на обоих соединениях. HTTP-тесты IP-лимитов проверяют `429` без проксирования, восстановление квоты, независимость операций и реплик и учёт IP от доверенного прокси. Реальный OIDC-вход проверяется при локальной приёмке с Identity.
 
 Сквозная проверка корреляции запускает Gateway и реальный Identity по HTTP и сопоставляет ответ, контексты логов и W3C Trace Context:
 

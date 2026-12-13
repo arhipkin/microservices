@@ -11,21 +11,23 @@ public sealed class GatewayFixture : IAsyncLifetime
     private WebApplication? _identity;
     private WebApplication? _gateway;
     private readonly int _permitLimit;
-    private readonly bool _trustLoopback;
+    private readonly string? _knownProxy;
+    private readonly TimeSpan? _window;
 
     public GatewayFixture() : this(100) { }
 
-    internal GatewayFixture(int permitLimit, bool trustLoopback = false)
+    internal GatewayFixture(int permitLimit, string? knownProxy = null, TimeSpan? window = null)
     {
         _permitLimit = permitLimit;
-        _trustLoopback = trustLoopback;
+        _knownProxy = knownProxy;
+        _window = window;
     }
 
-    internal static string[] RateLimitArguments(int permits = 100) =>
+    internal static string[] RateLimitArguments(int permits = 100, TimeSpan? window = null) =>
         new[] { "register", "login", "resend-confirmation" }.SelectMany(policy => new[]
         {
             $"--Gateway:RateLimits:{policy}:PermitLimit={permits}",
-            $"--Gateway:RateLimits:{policy}:Window=00:10:00",
+            $"--Gateway:RateLimits:{policy}:Window={window ?? TimeSpan.FromMinutes(10):c}",
         }).ToArray();
 
     internal HttpClient Client { get; } = new(new HttpClientHandler
@@ -83,8 +85,8 @@ public sealed class GatewayFixture : IAsyncLifetime
             "--urls", Loopback,
             "--Identity:Address", _identity.Urls.Single(),
             "--Logging:LogLevel:Default", "Warning",
-            .. RateLimitArguments(_permitLimit),
-            .. (_trustLoopback ? new[] { "--Gateway:Forwarding:KnownProxies:0=127.0.0.1" } : []),
+            .. RateLimitArguments(_permitLimit, _window),
+            .. (_knownProxy is not null ? new[] { $"--Gateway:Forwarding:KnownProxies:0={_knownProxy}" } : []),
         ]));
         await _gateway.StartAsync();
         Client.BaseAddress = new Uri(_gateway.Urls.Single());
