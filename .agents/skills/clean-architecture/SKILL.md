@@ -48,3 +48,6 @@ For audits, return: finding, evidence (file/type), impact, severity, recommended
 Read the relevant supporting document when the task touches that topic. These files are not loaded automatically.
 - [Anti-patterns](references/anti-patterns.md)
 - [Provider and adapter boundaries](references/provider-boundaries.md)
+- [Project structure](references/project-structure.md) — project and solution layout; Identity must use the four projects specified in `ARCHITECTURE.md`.
+- [Dependency rules](references/dependency-rules.md) — project references and composition.
+- [Validation](references/validation.md) — architecture review when changing boundaries.

@@ -1,13 +1,14 @@
 ---
 name: code-review
+disable-model-invocation: true
 description: >
   Multi-dimensional .NET code review using Roslyn MCP tools, prioritized by
   blast radius (data access, security, concurrency before style), with
   severity-ranked findings. Use for "review", "code review", "PR review",
   "review this", "review my code", "review my branch before I merge", "find bugs
   in my changes", "check code quality", "blast radius". Do NOT use for build, test
-  and format gates (use verify), cleanup edits (use de-sloppify), or a security
-  scan (use /verify security).
+  and format gates (use testing-quality and the repository's documented checks),
+  cleanup edits, or standalone security scans.
 ---
 
 # /code-review — MCP-Powered Code Review
@@ -60,7 +61,7 @@ types).
 
 ### Step 1: Scope and Score Blast Radius
 
-Identify changed files (`git diff main...HEAD`, specified files, or module).
+For PR review, read `baseRefName` and `headRefOid` from `gh pr view <pr> --json baseRefName,headRefOid` and review the PR diff (`gh pr diff <pr>`). Do not assume a base branch. Without a PR, review the explicitly requested files or working-tree changes; ask for the base if a branch comparison is required.
 Score each change to set review depth — blast radius determines depth, not
 line count. A one-line middleware change outranks a 300-line rename.
 
@@ -188,6 +189,4 @@ Happy path covered. Add tests for validation failure and not-found.
 
 ## Related
 
-- `/de-sloppify` — Cleanup pass for the style/formatting issues review skips
-- `/verify` — Automated verification pipeline (complements manual review)
-- `/verify health` — Broader project health assessment beyond a single PR
+- `testing-quality` — Project test and verification practices that complement manual review.

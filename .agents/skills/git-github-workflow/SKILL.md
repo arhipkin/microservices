@@ -22,7 +22,7 @@ Load this skill before:
 - creating or updating a PR associated with an Issue;
 - completing or closing an Issue after implementation.
 
-For an Issue implementation, invoke this skill **before** `implement`. Then invoke `implement` for the coding workflow. Load `tdd` and project-specific skills as required by the task. Use `code-review` before opening a PR or before marking the work ready for review.
+Load this skill before the user manually launches `/implement`. Load `tdd` and project-specific skills as applicable. The user starts `/code-review` manually in a new session with a different model; review uses the PR metadata to determine the base when a PR exists. Commit, push, PR creation and merge each require an explicit user request.
 
 ## Non-negotiable safeguards
 

@@ -14,8 +14,8 @@ description: >
 ## Core Principles
 
 1. **Constructor injection is the default** — Inject dependencies through the constructor (primary constructors make this clean). No service locator, no property injection.
-2. **Match lifetimes carefully** — A singleton must never depend on a scoped or transient service. This is the most common DI bug.
-3. **Register interfaces, resolve interfaces** — Register `services.AddScoped<IOrderService, OrderService>()`, not the concrete type.
+2. **Match lifetimes carefully** — A singleton must not capture a scoped service. A captured transient effectively lives as long as the singleton: verify thread safety, state and disposal implications.
+3. **Register the meaningful contract** — Resolve a port or interface when it represents a boundary; register the concrete type when no substitution is needed.
 4. **Keyed services for strategy pattern** — Keyed services replace manual factory patterns for selecting between implementations.
 
 ## Patterns
@@ -40,15 +40,9 @@ public class OrderHandler([FromKeyedServices("email")] INotificationService noti
     }
 }
 
-// Resolution via IServiceProvider
-public class NotificationRouter(IServiceProvider provider)
-{
-    public INotificationService GetService(string channel)
-    {
-        return provider.GetRequiredKeyedService<INotificationService>(channel);
-    }
-}
 ```
+
+For dynamic keys, hide resolution behind an explicitly injected factory defined at the appropriate boundary. Use `IServiceProvider` only in composition, registration factories, justified infrastructure factories, or host scope creation; never as a locator in Domain or Application.
 
 ### Decorator Pattern
 

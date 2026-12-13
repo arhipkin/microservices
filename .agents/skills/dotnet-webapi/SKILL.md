@@ -60,12 +60,7 @@ Scan the project for existing endpoint patterns before writing any code.
 
 1. Search for classes inheriting `ControllerBase` or decorated with `[ApiController]`.
 2. Search `Program.cs` or endpoint files for `app.MapGet`, `app.MapPost`, etc.
-3. If the project already uses **controllers**, continue with controllers.
-4. If the project already uses **minimal APIs**, continue with minimal APIs.
-5. If neither exists (new project), **default to minimal APIs** unless the user
-   explicitly requests controllers.
-
-Do not mix styles in the same project.
+3. Implement application REST endpoints with ASP.NET Core MVC controllers in every Web API service. Minimal API examples are framework references, not a project pattern.
 
 ### Step 2: Define request and response types
 
@@ -234,11 +229,7 @@ inference for simpler signatures.
 | PATCH (partial/action) | `200 OK` | `400 Bad Request`, `404 Not Found` |
 | DELETE | `204 No Content` | `404 Not Found`, `409 Conflict` |
 
-**POST 201 responses:** Always return a `Location` header pointing to the
-newly created resource.
-
-- Controllers: use `CreatedAtAction(nameof(GetById), new { id = ... }, response)`
-- Minimal APIs: use `TypedResults.Created($"/api/products/{id}", response)`
+**POST 201 responses:** Follow the operation contract. Return `Location` when a suitable URI exists, for example via `CreatedAtAction`; do not introduce a route solely to populate the header.
 
 **CancellationToken:** Accept `CancellationToken` in every endpoint signature
 and forward it through to all async calls (service methods, EF Core queries,
@@ -269,16 +260,7 @@ app.MapGet("/api/products/{id}", async Task<Results<Ok<ProductResponse>, NotFoun
 Every ASP.NET Core Web API should have OpenAPI documentation. Check whether
 the project already has OpenAPI configured before adding it.
 
-**For .NET 9+ projects**, use the built-in ASP.NET Core OpenAPI support
-(`builder.Services.AddOpenApi()` + `app.MapOpenApi()` in development).
-This is all that is needed — no additional packages required.
-
-**Do NOT add any `Swashbuckle.*` NuGet package** (`Swashbuckle.AspNetCore`,
-`Swashbuckle.AspNetCore.SwaggerUI`, `Swashbuckle.AspNetCore.SwaggerGen`,
-etc.) to .NET 9+ projects. Swashbuckle has known compatibility issues with
-.NET 9+ and .NET 10 OpenAPI types. For projects targeting .NET 8 or earlier,
-Swashbuckle is acceptable. If the project already has Swashbuckle installed,
-keep it unless the user asks to remove it.
+Every REST project must reference `Microsoft.AspNetCore.OpenApi` and use Scalar. Register `AddOpenApi()`, map `MapOpenApi()` and `MapScalarApiReference()` in the approved environment, and document HTTP `bearer` with `bearerFormat: JWT` for protected operations so callers can supply a token in Scalar. Keep runtime authorization on the controllers.
 
 Reference: https://learn.microsoft.com/en-us/aspnet/core/fundamentals/openapi/overview
 
@@ -390,8 +372,7 @@ Do not inject data stores directly into controllers or endpoint handlers.
 Create a service interface and a sealed implementation class that owns the
 data access logic and mapping between entities and request/response types.
 
-Always define an interface for every service — this enables unit testing with
-mocks and follows the Dependency Inversion Principle:
+Define interfaces for ports and meaningful substitution boundaries, not for every class. In Identity, controllers dispatch through Mediator; handlers call Application ports. The interface below illustrates a boundary:
 
 ```csharp
 // Services/IProductService.cs
@@ -460,7 +441,7 @@ paths (e.g., non-existent IDs). Match the port to `launchSettings.json`.
 ## Validation
 
 - [ ] All endpoints return correct HTTP status codes per the table in Step 3
-- [ ] POST endpoints return `201 Created` with a `Location` header
+- [ ] POST create responses follow the contract and include `Location` when an appropriate URI exists
 - [ ] DELETE endpoints return `204 No Content`
 - [ ] Every endpoint signature includes `CancellationToken`
 - [ ] `CancellationToken` is forwarded to all downstream async calls
@@ -484,14 +465,14 @@ paths (e.g., non-existent IDs). Match the port to `launchSettings.json`.
 |---------|----------|
 | Exposing domain entities as API responses | Create separate `sealed record` request/response types. Entities leak navigation properties and internal fields. |
 | Forgetting `CancellationToken` | Add to every endpoint and forward through the entire async call chain. |
-| Returning `200 OK` from POST create | Return `201 Created` with a `Location` header. |
+| Returning `200 OK` from POST create | Return `201 Created` when a resource was created; include `Location` when an appropriate URI exists. |
 | Missing OpenAPI metadata | Chain `.WithName()`, `.WithSummary()`, `.WithDescription()`, `.Produces<T>()` on every endpoint. |
 | Injecting data stores directly into endpoints | Use a service layer with an interface for separation and testability. |
 | Mixing controller and minimal API styles | Pick one per project and be consistent. |
 | `TypedResults` in ternary without explicit return type | `Ok<T>` and `NotFound` have no common base — annotate with `Task<Results<Ok<T>, NotFound>>` or fall back to `Results` factory. |
 | Using mutable classes for DTOs | Use `sealed record` with positional syntax (responses) or `init` properties (requests). |
 | Registering services without interfaces | Define `IService` and register with `AddScoped<IService, Service>()`. |
-| Adding any `Swashbuckle.*` package to new .NET 9+ projects | Use built-in `AddOpenApi()` + `MapOpenApi()`. Do not add `Swashbuckle.AspNetCore`, `Swashbuckle.AspNetCore.SwaggerUI`, or any other Swashbuckle package. |
+| REST API without OpenAPI or interactive JWT support | Use `Microsoft.AspNetCore.OpenApi` and Scalar with JWT Bearer metadata. |
 | Missing XML doc comments on DTOs | Add `<summary>` XML doc comments to every request and response type. These flow into the generated OpenAPI spec automatically. |
 | Using `DateTime` for date/time properties | Use `DateTimeOffset` instead — it preserves UTC offset, avoids timezone ambiguity, and serializes correctly in JSON. |
 | Serializing enums as integers | Configure `JsonStringEnumConverter` so enums serialize as strings by default. Only use integer serialization if the user explicitly requests it. |

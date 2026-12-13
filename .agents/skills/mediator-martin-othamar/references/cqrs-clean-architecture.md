@@ -2,7 +2,7 @@
 
 ## CQRS is a design choice, not a mandatory template
 
-Use CQRS when the read and write paths have different responsibilities, validation, consistency, security, or performance needs. Do not apply it mechanically to every CRUD endpoint.
+Use CQRS with Mediator for every Identity Application scenario, including CRUD. In other services, select CQRS when read and write responsibilities warrant it.
 
 Start with simplified CQRS: separate command and query messages/handlers while retaining one service-owned database. Separate physical read/write stores, materialized projections, eventual consistency, and Event Sourcing require explicit requirements and ADR approval.
 
@@ -11,7 +11,7 @@ Start with simplified CQRS: separate command and query messages/handlers while r
 The repository follows Clean Architecture:
 
 - **Domain**: business model, Aggregate Roots, Entities, Value Objects, domain services, and plain Domain Events. No dependency on Mediator, EF Core, ASP.NET Core, Kafka, or Infrastructure.
-- **Application**: use cases, command/query messages, handlers, result models, application ports, and optionally Mediator abstractions.
+- **Application**: use cases, command/query messages, handlers, result models, application ports, and Mediator abstractions. Identity's API project owns the source generator and registration; Domain has no Mediator dependency.
 - **Infrastructure**: EF Core mappings, repositories, read-store implementations, external service adapters, Outbox persistence and Kafka adapters.
 - **API/Worker**: outermost executable host; transport endpoints and generated Mediator registration.
 

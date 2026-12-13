@@ -1,15 +1,15 @@
 ---
-name: cqrs-mediatr
+name: mediator-martin-othamar
 description: Use when designing, implementing, or reviewing in-process CQRS with Martin Othamar's Mediator source-generator library in this .NET microservices repository. Covers commands, queries, handlers, dependency injection, pipeline behaviors, transaction boundaries, domain events, Outbox/Kafka boundaries, testing, and telemetry while preserving the project's Clean Architecture and DDD rules.
 ---
 
-# CQRS with Mediator
+# Mediator — Martin Othamar
 
 ## Purpose and scope
 
 Use this skill when a task explicitly uses CQRS with [Martin Othamar's Mediator](https://github.com/martinothamar/Mediator), or when modifying an existing service that already uses it.
 
-This skill defines how to apply the library inside this repository. It does **not** make CQRS or Mediator mandatory for every service, endpoint, or CRUD operation.
+Use this skill for every Identity Application scenario. CQRS with Mediator is mandatory there; other services choose it based on their requirements.
 
 Before implementation, read the relevant project instructions and architecture decisions:
 
@@ -36,7 +36,7 @@ Read the supporting references linked below when their subject is relevant. Do n
 
 Use CQRS when separating business writes from read projections improves clarity, protects domain invariants, or gives reads and writes materially different requirements.
 
-Do not introduce a command and query pair just to wrap trivial CRUD operations or to make every endpoint call `IMediator`. A direct Application service or a simpler endpoint-to-application flow may be more appropriate when the behavior is genuinely simple and the existing architecture permits it.
+In Identity, use one Command or Query and its handler per use case, including simple CRUD. Controllers dispatch through Mediator. Do not add a matching message unless it represents a separate use case. Other services may use direct Application use cases where their architecture permits it.
 
 Start with **simplified CQRS in one service and one data store**. Separate read/write databases, event sourcing, materialized-view projections, eventual consistency, and independent scaling are advanced choices. Require explicit requirements, trade-off analysis, and an approved decision before introducing them.
 
