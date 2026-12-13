@@ -96,7 +96,7 @@ internal sealed class AuthenticationStore(IdentityDatabase database, UserManager
 
     private void AddAudit(string action, string outcome, string? userId, RequestCorrelation correlation, DateTime nowUtc)
     {
-        database.LoginAudits.Add(new LoginAudit
+        database.AuditEntries.Add(new AuditEntry
         {
             Id = Guid.NewGuid(),
             OccurredAtUtc = nowUtc,

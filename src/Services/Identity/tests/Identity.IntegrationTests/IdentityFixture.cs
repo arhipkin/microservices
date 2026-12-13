@@ -24,6 +24,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
     public HttpClient Client { get; private set; } = null!; // Assigned before CreateAsync returns.
     public string MailboxDirectory => Path.Combine(_directory.FullName, "mailbox");
+    public IServiceProvider Services => (_app ?? throw new InvalidOperationException("Host has not been built.")).Services;
 
     public static async Task<IdentityFixture> CreateAsync(CancellationToken ct, bool enabled = true,
         IInterceptor? interceptor = null, IConfirmationMailbox? mailbox = null, bool unavailable = false,
@@ -50,7 +51,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
     public AsyncServiceScope CreateScope()
     {
-        return (_app ?? throw new InvalidOperationException("Host is not running.")).Services.CreateAsyncScope();
+        return Services.CreateAsyncScope();
     }
 
     public HttpClient CreateClient()

@@ -1,6 +1,8 @@
+using Identity.Application.Administration;
 using Identity.Application.Confirmation;
 using Identity.Application.Registration;
 using Identity.Domain.Accounts;
+using Identity.Infrastructure.Administration;
 using Identity.Infrastructure.Configuration;
 using Identity.Infrastructure.Confirmation;
 using Identity.Infrastructure.Mail;
@@ -21,6 +23,7 @@ public static class AccountServiceCollectionExtensions
         services.AddScoped<ConfirmationRequestFactory>();
         services.AddScoped<IResendConfirmationStore, ResendConfirmationStore>();
         services.AddScoped<IEmailConfirmationStore, EmailConfirmationStore>();
+        services.AddScoped<IAdministratorAssignmentStore, AdministratorAssignmentStore>();
 
         services.AddIdentityCore<IdentityUser>(options =>
         {

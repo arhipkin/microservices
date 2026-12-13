@@ -1,6 +1,6 @@
 namespace Identity.Infrastructure.Persistence;
 
-internal sealed class LoginAudit
+internal sealed class AuditEntry
 {
     public Guid Id { get; init; }
     public DateTime OccurredAtUtc { get; init; }
