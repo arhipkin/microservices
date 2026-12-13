@@ -5,7 +5,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
     <PackageReference Include="Yarp.ReverseProxy" />
     <InternalsVisibleTo Include="Gateway.IntegrationTests" />
+    <InternalsVisibleTo Include="Identity.IntegrationTests" />
   </ItemGroup>
 </Project>

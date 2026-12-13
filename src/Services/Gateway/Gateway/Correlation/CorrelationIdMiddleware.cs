@@ -1,6 +1,6 @@
 namespace Gateway.Correlation;
 
-internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
+internal sealed partial class CorrelationIdMiddleware(RequestDelegate next, ILogger<CorrelationIdMiddleware> logger)
 {
     internal const string HeaderName = "X-Correlation-ID";
 
@@ -21,6 +21,10 @@ internal sealed class CorrelationIdMiddleware(RequestDelegate next, ILogger<Corr
         });
 
         using IDisposable? scope = logger.BeginScope(new Dictionary<string, object> { ["correlation.id"] = value });
+        LogRequestReceived(logger);
         await next(context);
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "HTTP request received")]
+    private static partial void LogRequestReceived(ILogger logger);
 }

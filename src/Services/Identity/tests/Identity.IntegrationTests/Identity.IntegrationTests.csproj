@@ -10,5 +10,6 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="all" />
     <ProjectReference Include="../../Identity.Api/Identity.Api.csproj" />
+    <ProjectReference Include="../../../Gateway/Gateway/Gateway.csproj" />
   </ItemGroup>
 </Project>
