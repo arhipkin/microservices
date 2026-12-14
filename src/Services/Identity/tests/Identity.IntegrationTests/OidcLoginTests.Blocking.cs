@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using Identity.Api.Administration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -258,7 +257,7 @@ public sealed partial class OidcLoginTests
         {
             if (eventData.Context!.ChangeTracker.Entries<AuditEntry>().Any(entry => entry.Entity.CorrelationId == correlationId))
             {
-                throw new SqliteException("Simulated transient database failure before commit.", 10);
+                throw new TransientAvailabilityException();
             }
 
             return ValueTask.FromResult(result);

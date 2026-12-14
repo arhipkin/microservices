@@ -1,12 +1,10 @@
-# Multi-provider migrations workflow
+# PostgreSQL migrations workflow
 
 1. Make the model change.
-2. Scaffold the SQLite migration using SQLite as the active provider.
-3. Scaffold the PostgreSQL migration using PostgreSQL as the active provider.
-4. Review generated operations and SQL; adjust provider-specific operations intentionally.
-5. Apply each migration set to a fresh database of its provider.
-6. Upgrade a database created from the previous release.
-7. Run integration tests on both providers.
-8. Record deployment order and rollback limitations.
+2. Scaffold a migration for `PostgresIdentityDatabase` in `Migrations/PostgreSql`.
+3. Review generated operations, SQL and the model snapshot.
+4. Apply migrations to a fresh PostgreSQL database. Once there is a previous release, also test updating from that release's schema.
+5. Check for pending model changes and run PostgreSQL integration tests.
+6. Record deployment order and rollback limitations.
 
 Never silently delete or regenerate migration history to resolve a mismatch. Investigate the model snapshot and deployed schema first.

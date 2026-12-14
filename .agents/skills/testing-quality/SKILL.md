@@ -15,11 +15,8 @@ Provide confidence in business behavior, provider compatibility, security, messa
 - Contract tests: API/event schema compatibility between independently deployed services.
 - End-to-end tests: a small number of critical user journeys.
 
-## Database matrix
-For persistence changes, run integration tests against:
-1. SQLite (default developer/local provider).
-2. PostgreSQL (production provider).
-Do not use EF Core InMemory as a substitute for relational-provider testing. Verify query translation, migrations, constraints, transactions, precision, concurrency and generated values on both providers.
+## Database checks
+Run persistence integration tests against real PostgreSQL in development and CI. Supply `IDENTITY_TEST_POSTGRES` for Identity tests requiring the database and fail explicitly if it is missing. Verify query translation, migrations, constraints, transactions, precision, concurrency and generated values on PostgreSQL.
 
 ## Kafka tests
 Use a real broker in integration tests for serialization, partition keys, consumer groups, offset behavior, rebalances, retries, DLQ and shutdown. Unit-test pure handlers separately. Verify idempotency by delivering the same event more than once.
@@ -46,7 +43,7 @@ Use `WebApplicationFactory` or equivalent test host where appropriate. Test midd
 - Treat compiler warnings and analyzers according to repository policy.
 - Format and lint consistently.
 - Detect pending EF model changes.
-- Validate migrations for both providers.
+- Validate PostgreSQL migrations.
 - Run dependency/security scanning in CI.
 - Build container image and smoke-test startup.
 - Keep tests deterministic; avoid sleeps and shared mutable test state.

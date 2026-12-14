@@ -29,8 +29,7 @@
 - **Протоколы:** OAuth 2.0 и OpenID Connect.
 - **Основной интерактивный flow:** Authorization Code + PKCE.
 - **Data access:** Entity Framework Core.
-- **Локальная БД:** SQLite.
-- **Production БД:** PostgreSQL.
+- **БД разработки, тестирования и production:** PostgreSQL.
 - **Messaging:** Apache Kafka.
 - **Кэш / распределённое состояние:** Redis хранит только отметки о завершённых сессиях; активность подтверждается по БД Identity ([ADR-0003](docs/adr/0003-redis-session-cache.md)).
 - **Логирование:** Serilog.
@@ -243,13 +242,10 @@ Rate Limiting — обязательное требование к Gateway дл�
 ## 7. Данные и хранение
 
 - ORM: Entity Framework Core.
-- SQLite — базовый provider для локальной разработки.
-- PostgreSQL — production database.
-- Выбор provider выполняется на уровне Infrastructure / composition root через конфигурацию окружения.
-- Domain и Application не должны ветвить поведение по имени provider.
-- SQLite и PostgreSQL не считаются полностью взаимозаменяемыми: отличаются типы, SQL translation, ограничения и некоторые concurrency semantics.
-- Критичные запросы, миграции и интеграционные сценарии должны проверяться на PostgreSQL до production.
-- У Identity одна модель EF Core и отдельные наборы миграций SQLite и PostgreSQL ([ADR-0006](docs/adr/0006-identity-ef-core-migrations.md)).
+- PostgreSQL — единственная БД во всех окружениях; Infrastructure настраивает Npgsql через `ConnectionStrings:PostgreSql`.
+- Domain и Application не зависят от СУБД.
+- Критичные запросы, миграции и интеграционные сценарии проверяются на PostgreSQL.
+- У Identity одна модель EF Core и один набор миграций PostgreSQL ([ADR-0006](docs/adr/0006-identity-ef-core-migrations.md)).
 - Миграции PostgreSQL выполняются одним отдельным шагом релиза перед запуском новой версии Identity. Если шаг завершился ошибкой, выпуск останавливается. Реплики не применяют миграции при старте.
 - Для миграций, несовместимых с предыдущей версией Identity, в MVP допускается плановое окно обслуживания ([ADR-0006](docs/adr/0006-identity-ef-core-migrations.md)).
 
@@ -368,7 +364,7 @@ HTTP/REST используется для публичных API, внешних
 
 ## 11. Тестирование и качество
 
-Текущая приёмка Identity ограничена сквозным сценарием разработки на SQLite с тестовым ящиком. Многорепличные и production-проверки ниже относятся к последующей проверке готовности ([объём текущего этапа](docs/specifications/identity-api-and-operations.md#проверка-текущего-этапа)).
+Текущая сквозная приёмка Identity проходит на PostgreSQL с тестовым почтовым ящиком. Многорепличные и production-проверки ниже относятся к последующей проверке готовности ([объём текущего этапа](docs/specifications/identity-api-and-operations.md#проверка-текущего-этапа)).
 
 Стратегия тестирования должна соответствовать границам компонентов и рискам:
 
@@ -378,7 +374,7 @@ HTTP/REST используется для публичных API, внешних
 
 По мере появления реализации необходимо предусмотреть проверки:
 
-- критичных сценариев на SQLite и PostgreSQL;
+- критичных сценариев на PostgreSQL;
 - OAuth/OIDC flows, PKCE, token validation и authorization;
 - повторной доставки Kafka-сообщений, идемпотентности, retry и DLQ;
 - Outbox / Inbox;

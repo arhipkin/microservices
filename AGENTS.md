@@ -31,8 +31,7 @@
 - Прикладные REST-эндпоинты Web API реализуются контроллерами ASP.NET Core MVC. Каждый REST-проект использует `Microsoft.AspNetCore.OpenApi` и Scalar с поддержкой JWT Bearer.
 - OAuth 2.0 / OpenID Connect; основной интерактивный flow — Authorization Code + PKCE.
 - Entity Framework Core.
-- SQLite — локальная разработка.
-- PostgreSQL — production.
+- PostgreSQL — единственная БД для разработки, тестирования и production.
 - Apache Kafka — messaging.
 - Redis — только при наличии обоснованного сценария.
 - Serilog, OpenTelemetry и ELK — наблюдаемость и централизованные логи.
@@ -113,7 +112,7 @@ microservices/
 | Strategic и Tactical DDD, Domain Model, Aggregates, Domain Events | `ddd` |
 | Глоссарий, доменная терминология и ADR | `domain-modeling` |
 | CQRS и библиотека Mediator от Martin Othamar | `mediator-martin-othamar` |
-| EF Core, DbContext, миграции, транзакции и доступ к данным | `efcore-data-access` |
+| EF Core, PostgreSQL, DbContext, миграции, транзакции и доступ к данным | `efcore-data-access` |
 | Identity, OAuth 2.0, OIDC, JWT и авторизация | `security-identity` |
 | gRPC, `.proto` и синхронное взаимодействие | `grpc-communication` |
 | Kafka, Integration Events, Outbox/Inbox и consumers | `kafka-messaging` |

@@ -18,7 +18,7 @@ Do not assert private methods or generated implementation details. Test observab
 - Validate that scoped dependencies such as `DbContext` are not captured by singleton handlers or behaviors.
 - For Worker hosts, verify that each work item obtains a fresh dependency-injection scope.
 - Test transaction rollback and Outbox atomicity when the feature uses those boundaries.
-- Test with the production EF Core provider in CI for behavior that differs between SQLite and PostgreSQL. SQLite remains the local/dev default but does not prove complete PostgreSQL compatibility.
+- Test EF Core query translation, transactions and concurrency against PostgreSQL locally and in CI.
 
 ## Source-generator diagnostics
 

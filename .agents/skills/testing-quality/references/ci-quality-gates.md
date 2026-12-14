@@ -3,10 +3,8 @@
 1. Restore dependencies.
 2. Build Release.
 3. Run unit tests.
-4. Run application/API integration tests.
-5. Start PostgreSQL and Kafka test dependencies.
-6. Run PostgreSQL persistence tests and Kafka integration tests.
-7. Validate SQLite migrations and integration tests.
-8. Check EF pending model changes and provider migration snapshots.
-9. Run format/analyzer/security checks.
-10. Build container images and run startup/health smoke tests.
+4. Start PostgreSQL and any Kafka test dependencies; wait for readiness.
+5. Export `IDENTITY_TEST_POSTGRES` for Identity tests and run application/API integration and acceptance tests.
+6. Validate PostgreSQL migrations and check for pending EF model changes.
+7. Run format/analyzer/security checks.
+8. Build container images and run startup/health smoke tests.

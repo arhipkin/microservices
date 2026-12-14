@@ -7,7 +7,7 @@ Engineering guidance for the Identity Platform and related .NET services.
 - .NET 10 / C# 14 (verify SDK, package and hosting compatibility before pinning versions).
 - ASP.NET Core; YARP Gateway.
 - Identity Provider: ASP.NET Core Identity + OpenIddict.
-- EF Core with SQLite as the default local/development provider and PostgreSQL as the production provider.
+- EF Core with PostgreSQL in development, testing and production.
 - Apache Kafka using the Confluent.Kafka .NET client.
 - Redis where a concrete caching, coordination or ephemeral-state requirement exists.
 - ELK Stack (Elasticsearch, Logstash, Kibana) for centralized log storage, ingestion and search; OpenTelemetry for distributed tracing and metrics.
@@ -24,7 +24,7 @@ Copy the `.opencode/skills/` directory into the root of your OpenCode workspace.
 | `clean-architecture` | Dependency direction, layers, ports/adapters |
 | `ddd` | Strategic and tactical domain modeling |
 | `dotnet-backend` | ASP.NET Core service implementation |
-| `efcore-data-access` | EF Core, SQLite/PostgreSQL provider strategy |
+| `efcore-data-access` | EF Core and PostgreSQL persistence |
 | `security-identity` | Identity, OpenIddict, OAuth2/OIDC, API security |
 | `kafka-messaging` | Kafka integration, delivery semantics, Outbox/Inbox |
 | `api-gateway-yarp` | YARP routing and gateway boundaries |
@@ -40,8 +40,8 @@ Copy the `.opencode/skills/` directory into the root of your OpenCode workspace.
 4. Do not introduce abstractions without a concrete use case.
 5. Treat distributed delivery as at-least-once by default. Design consumers to be idempotent.
 6. Persist outgoing integration events with business changes using an Outbox when reliable publication is required.
-7. SQLite is the default local provider; PostgreSQL is the production target. Provider-specific behavior must be isolated and tested.
-8. Do not assume one EF migration set is portable between providers. Maintain and validate provider-specific migrations when schema behavior differs.
+7. Use PostgreSQL in development, testing and production. Keep database-specific behavior in Infrastructure.
+8. Maintain one PostgreSQL migration set and validate it against PostgreSQL.
 9. Never put secrets, private keys, tokens or real credentials in source control, logs, examples or test fixtures.
 10. Validate claims against official documentation and the versions actually used by the repository.
 11. Gateway owns the inbound `X-Correlation-ID`: validate an incoming value or generate a new UUID, return it to the caller, and propagate it downstream.
@@ -51,14 +51,7 @@ Copy the `.opencode/skills/` directory into the root of your OpenCode workspace.
 
 ## Database provider policy
 
-Select the provider through validated configuration (for example `Database:Provider=Sqlite|PostgreSql`). Keep provider registration in Infrastructure/composition root. Do not branch business logic on provider names.
-
-- Local default: SQLite.
-- Production: PostgreSQL via `Npgsql.EntityFrameworkCore.PostgreSQL`.
-- Use separate migration sets/assemblies if provider-generated migrations diverge.
-- Run integration tests against both providers; SQLite tests alone do not prove PostgreSQL compatibility.
-- Avoid provider-specific SQL in shared paths unless isolated behind a clearly named implementation.
-- Review SQLite limitations (schemas, sequences, concurrency tokens, type translation, migration operations) before choosing mappings.
+Register Npgsql in Infrastructure and validate `ConnectionStrings:PostgreSql` at startup. Keep SQL, concurrency handling and migrations behind the persistence boundary. Run integration tests against PostgreSQL; supply `IDENTITY_TEST_POSTGRES` for Identity tests locally and in CI.
 
 ## Correlation and logging policy
 

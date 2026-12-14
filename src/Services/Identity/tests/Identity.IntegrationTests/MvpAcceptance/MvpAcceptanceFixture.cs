@@ -9,11 +9,11 @@ using Identity.Application.Authentication;
 using Identity.Infrastructure.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
+using Npgsql;
 using Yarp.ReverseProxy.Forwarder;
 
 namespace Identity.IntegrationTests;
@@ -97,7 +97,7 @@ internal sealed class MvpAcceptanceFixture : IAsyncDisposable
         GatewayAddress = new Uri(_gateway.Urls.Single());
         string origin = GatewayAddress.GetLeftPart(UriPartial.Authority);
 
-        _identity = await IdentityFixture.CreateAsync(ct, interceptor: DatabaseFault, sqliteOnly: true,
+        _identity = await IdentityFixture.CreateAsync(ct, interceptor: DatabaseFault,
             extraConfiguration: new Dictionary<string, string?>
             {
                 ["Confirmation:GatewayOrigin"] = origin,
@@ -183,7 +183,7 @@ internal sealed class MvpAcceptanceFixture : IAsyncDisposable
             => ValueTask.FromResult(CheckAvailability(result));
 
         private InterceptionResult CheckAvailability(InterceptionResult result) => Unavailable
-            ? throw new SqliteException("Simulated failure opening the acceptance SQLite database.", 14) // SQLITE_CANTOPEN
+            ? throw new NpgsqlException("Simulated failure opening the acceptance database.", new IOException())
             : result;
     }
 

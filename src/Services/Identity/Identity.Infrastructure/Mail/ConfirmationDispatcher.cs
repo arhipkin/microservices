@@ -52,9 +52,8 @@ internal sealed class ConfirmationDispatcher(
             bool confirmed;
             try
             {
-                // SQLite materializes DateTime without a Kind; the persisted value is UTC by convention.
                 var mail = new ConfirmationMail(request.MessageId, request.RecipientEmail, request.ConfirmationUrl,
-                    DateTime.SpecifyKind(request.ExpiresAtUtc, DateTimeKind.Utc));
+                    request.ExpiresAtUtc);
                 var correlation = new RequestCorrelation(request.CorrelationId, request.TraceParent, request.TraceState);
                 confirmed = await publisher.PublishAsync(mail, correlation, ct);
                 if (!confirmed)

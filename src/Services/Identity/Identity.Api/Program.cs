@@ -46,7 +46,7 @@ internal static class Program
             options.ServiceLifetime = ServiceLifetime.Scoped;
         });
         builder.Services
-            .AddIdentityPersistence(development)
+            .AddIdentityPersistence()
             .AddIdentityAuthentication(builder.Configuration, development)
             .AddAccountServices(development)
             .AddIdentityHttpApi(development);

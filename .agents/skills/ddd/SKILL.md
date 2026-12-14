@@ -46,7 +46,7 @@ Use DDD to model business complexity, not as a mandatory class/folder template.
 - Event contracts need compatibility/versioning rules.
 
 ## EF Core
-Persistence mapping belongs in Infrastructure. Keep domain invariants enforced by domain methods, not only EF constraints. Use EF configuration classes and explicit conversions where needed. Verify mappings against both SQLite and PostgreSQL.
+Persistence mapping belongs in Infrastructure. Keep domain invariants enforced by domain methods, not only EF constraints. Use EF configuration classes and explicit conversions where needed. Verify mappings against PostgreSQL.
 
 ## Avoid
 - DDD by folder naming alone.
