@@ -9,8 +9,7 @@ namespace Identity.IntegrationTests;
 public sealed class OptionsStartupTests
 {
     [Theory]
-    [InlineData("Database:Provider", "unknown", "Database:Provider")]
-    [InlineData("ConnectionStrings:Sqlite", "", "ConnectionStrings")]
+    [InlineData("ConnectionStrings:PostgreSql", "", "ConnectionStrings:PostgreSql")]
     [InlineData("Oidc:Issuer", "not-an-origin", "Oidc:Issuer")]
     [InlineData("Identity:Lockout:MaxFailedAccessAttempts", "0", "Identity account lockout")]
     [InlineData("Identity:Lockout:DefaultLockoutTimeSpan", "00:00:00", "Identity account lockout")]
@@ -25,8 +24,7 @@ public sealed class OptionsStartupTests
         builder.WebHost.UseTestServer();
         var settings = new Dictionary<string, string?>
         {
-            ["Database:Provider"] = "Sqlite",
-            ["ConnectionStrings:Sqlite"] = "Data Source=:memory:",
+            ["ConnectionStrings:PostgreSql"] = "Host=localhost;Database=identity",
             ["Confirmation:GatewayOrigin"] = "https://gateway.example",
             ["Oidc:Issuer"] = "https://gateway.example",
         };

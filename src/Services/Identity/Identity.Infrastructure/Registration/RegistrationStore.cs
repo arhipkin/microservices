@@ -1,7 +1,6 @@
 using Identity.Application.Registration;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -63,14 +62,10 @@ internal sealed class RegistrationStore(
 
     private static bool IsDuplicateLogin(Exception? exception)
     {
-        return exception switch
+        return exception is PostgresException
         {
-            PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } postgres
-                when postgres.ConstraintName is "EmailIndex" or "UserNameIndex" => true,
-            SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                when sqlite.Message.Contains("AspNetUsers.NormalizedEmail", StringComparison.Ordinal)
-                    || sqlite.Message.Contains("AspNetUsers.NormalizedUserName", StringComparison.Ordinal) => true,
-            _ => false,
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: "EmailIndex" or "UserNameIndex",
         };
     }
 }

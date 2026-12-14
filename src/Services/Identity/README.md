@@ -4,14 +4,21 @@ Identity создаёт неподтверждённую учётную запи
 
 `Identity.Api` — исполняемый HTTP-хост; `Identity.Application` содержит команды, запросы, обработчики Mediator и порты; `Identity.Domain` — бизнес-правила; `Identity.Infrastructure` — адаптеры Identity/OpenIddict, EF Core, Redis, Kafka и тестового почтового ящика.
 
-## Запуск на SQLite
+## Локальный запуск с PostgreSQL
 
-Установите EF CLI для .NET 10 (`dotnet tool install --global dotnet-ef --version 10.0.14`). Перед первым запуском примените миграции. Из корня репозитория:
+Подготовьте локальную БД `identity` и пользователя, которому разрешено изменять её схему. Например, запустите PostgreSQL 18 в Docker: задайте `POSTGRES_PASSWORD` в окружении и выполните команду ниже. Если PostgreSQL уже запущен, используйте его адрес и учётные данные.
 
 ```bash
-cd src/Services/Identity/Identity.Api
-dotnet ef database update --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase
-dotnet run
+docker run -d --name identity-postgres -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_DB=identity -e POSTGRES_USER=identity -e POSTGRES_PASSWORD postgres:18
+docker exec identity-postgres pg_isready -h 127.0.0.1 -U identity -d identity
+```
+
+Когда PostgreSQL начнёт принимать соединения, задайте `ConnectionStrings__PostgreSql` (формат: `Host=127.0.0.1;Port=5432;Database=identity;Username=identity;Password=<пароль>`). Из корня репозитория:
+
+```bash
+dotnet run --project src/Services/Identity/Identity.Api -- migrate-postgresql
+dotnet run --project src/Services/Identity/Identity.Api
 ```
 
 Identity слушает `http://localhost:5081`. Во втором терминале из корня репозитория запустите Gateway:
@@ -80,12 +87,10 @@ dotnet run --project src/Services/Identity/Identity.Api -- assign-administrator 
 
 ## Миграции и PostgreSQL
 
-`SqliteIdentityDatabase` и `PostgresIdentityDatabase` используют общую модель и отдельные миграции в `Identity.Infrastructure`. При изменении модели из каталога `Identity.Api/` обновляйте оба набора:
+У `PostgresIdentityDatabase` один набор миграций в `Identity.Infrastructure`. Установите EF CLI для .NET 10 (`dotnet tool install --global dotnet-ef --version 10.0.14`). При изменении модели выполните из каталога `Identity.Api/`:
 
 ```bash
-dotnet ef migrations add <ИмяМиграции> --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase --output-dir Migrations/Sqlite
 dotnet ef migrations add <ИмяМиграции> --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase --output-dir Migrations/PostgreSql
-dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastructure --startup-project . --context SqliteIdentityDatabase
 dotnet ef migrations has-pending-model-changes --project ../Identity.Infrastructure --startup-project . --context PostgresIdentityDatabase
 ```
 
@@ -108,7 +113,7 @@ IDENTITY_TEST_POSTGRES='<строка подключения к тестовой
   dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~PostgresMigrationTests
 ```
 
-Проверка создаёт временные схемы в тестовой БД, запускает команду с соединением только для чтения и с разрешённой записью, затем проверяет готовность Identity и регистрацию. Отдельно проверяет, что обычный запуск на пустой схеме не создаёт таблицы. После появления первого выпущенного релиза дополнительно проверяйте обновление с предыдущей выпущенной схемы своего провайдера.
+Проверка создаёт временные схемы в тестовой БД, запускает команду с соединением только для чтения и с разрешённой записью, затем проверяет готовность Identity и регистрацию. Отдельно проверяет, что обычный запуск на пустой схеме не создаёт таблицы. После появления первого выпущенного релиза дополнительно проверяйте обновление с предыдущей выпущенной схемы.
 
 ### Запуск реплик вне Development
 
@@ -159,11 +164,11 @@ IDENTITY_TEST_POSTGRES='<строка подключения к тестовой
 | Запрос | Результат |
 |---|---|
 | `GET /health/live` | `200 OK`, если HTTP-хост отвечает. Доступ к БД не проверяется. |
-| `GET /health/ready` | `200 OK`, если выбранная БД доступна и миграции применены; иначе `503 Service Unavailable`. |
+| `GET /health/ready` | `200 OK`, если PostgreSQL доступен и миграции применены; иначе `503 Service Unavailable`. |
 
-Конфигурация проверяется при запуске. Готовность проверяется на SQLite в локальном режиме и на PostgreSQL в production. Сбои Redis и Kafka диагностируются отдельно и не меняют эти сигналы.
+Конфигурация проверяется при запуске. Сбои Redis и Kafka диагностируются отдельно и не меняют эти сигналы.
 
-Чтобы воспроизвести оба сценария на SQLite, выполните из корня репозитория:
+С [настроенным тестовым PostgreSQL](#проверки) выполните из корня репозитория:
 
 ```bash
 dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~HealthCheckTests
@@ -171,15 +176,15 @@ dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~Healt
 
 ## Сквозная приёмка Gateway и Identity
 
-Из корня репозитория с .NET SDK из `global.json` выполните:
+Из корня репозитория с .NET SDK из `global.json` и [настроенным тестовым PostgreSQL](#проверки) выполните:
 
 ```bash
 dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~MvpAcceptanceTests
 ```
 
-Команда сама поднимает оба сервиса на временных loopback-портах Kestrel, применяет миграции к отдельному файлу SQLite и читает ссылки, которые штатный Outbox записывает в тестовый почтовый ящик. Сертификат HTTPS и секрет конфиденциального клиента генерируются на время прогона. Сертификату доверяют только HTTP-клиенты прогона и YARP; добавлять его в системное хранилище не требуется. Браузер и callback-страницы заменены HTTP-клиентами с отдельными cookie jars. CORS проверяется и на preflight, и на фактических запросах UserInfo с заголовком `Origin`.
+Команда сама поднимает оба сервиса на временных loopback-портах Kestrel, применяет миграции во временной схеме PostgreSQL и читает ссылки, которые штатный Outbox записывает в тестовый почтовый ящик. Сертификат HTTPS и секрет конфиденциального клиента генерируются на время прогона. Сертификату доверяют только HTTP-клиенты прогона и YARP; добавлять его в системное хранилище не требуется. Браузер и callback-страницы заменены HTTP-клиентами с отдельными cookie jars. CORS проверяется и на preflight, и на фактических запросах UserInfo с заголовком `Origin`.
 
-Прогон использует SQLite даже при заданном `IDENTITY_TEST_POSTGRES`. Внешние Kafka и Redis не нужны: отказ Redis моделируется на уровне его подключения, отказ SQLite — при открытии соединения. Оба отказа переключаются после выдачи токенов, без перезапуска хостов.
+Внешние Kafka и Redis не нужны: отказ Redis моделируется на уровне его подключения, отказ PostgreSQL — при открытии соединения. Оба отказа переключаются после выдачи токенов, без перезапуска хостов.
 
 | Сценарий | Проверяемый результат |
 |---|---|
@@ -188,15 +193,13 @@ dotnet test src/Services/Identity/Identity.sln --filter FullyQualifiedName~MvpAc
 | Внутренний Admin API | Конфиденциальный клиент получает токен по HTTPS (`client_secret_basic`). Поиск, блокировка и разблокировка доступны напрямую; Gateway возвращает `404` даже с действительным административным токеном. Разблокировка не восстанавливает прежние сессии. |
 | Отказ и восстановление | UserInfo и Admin API возвращают `401` при известном отзыве и `503`, если обязательную проверку завершить нельзя. При отказе БД readiness возвращает `503`, liveness — `200`; после восстановления БД readiness снова возвращает `200` даже при недоступном Redis. |
 
-Результат локальной приёмки [#19](https://github.com/arhipkin/microservices/issues/19) на .NET SDK 10.0.403: оба сквозных сценария прошли.
-
 ## Проверки
 
-Из корня репозитория:
+Локально запустите PostgreSQL, например по [инструкции выше](#локальный-запуск-с-postgresql) с `POSTGRES_DB=identity_test` в отдельном контейнере или создайте отдельную тестовую БД в уже запущенном экземпляре. Для тестового пользователя требуется право `CREATE` на тестовой БД; тесты применяют миграции к временным схемам и удаляют схемы по завершении. Из корня репозитория:
 
 ```bash
+export IDENTITY_TEST_POSTGRES='<строка подключения к тестовой БД>'
 dotnet test src/Services/Identity/Identity.sln
-IDENTITY_TEST_POSTGRES='<строка подключения к тестовой БД>' dotnet test src/Services/Identity/Identity.sln
 ```
 
-По умолчанию тесты применяют миграции к отдельному временному файлу SQLite. При `IDENTITY_TEST_POSTGRES` та же HTTP-интеграция работает на реальном PostgreSQL: каждому тесту выделяется временная схема в указанной БД. Пользователю БД требуется право создавать схемы.
+В CI запустите PostgreSQL 18 как сервис задания с отдельной БД `identity_test`. Дождитесь успешного `pg_isready`, передайте строку подключения к этому сервису в `IDENTITY_TEST_POSTGRES` и выполните ту же команду `dotnet test`. Предварительно накатывать миграции не требуется. Если переменная не задана или БД недоступна, тесты, которым нужна БД, завершаются ошибкой.

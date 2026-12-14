@@ -170,10 +170,7 @@ public sealed class RegistrationTests
 
         await using AsyncServiceScope scope = fixture.CreateScope();
         IdentityDatabase database = scope.ServiceProvider.GetRequiredService<IdentityDatabase>();
-        if (database is PostgresIdentityDatabase)
-        {
-            Assert.Equal(2, race.Arrivals);
-        }
+        Assert.Equal(2, race.Arrivals);
 
         IdentityUser winner = await database.Users.SingleAsync(ct);
         Assert.Equal(winner.Email, (await database.ConfirmationOutbox.SingleAsync(ct)).RecipientEmail);
@@ -256,8 +253,7 @@ public sealed class RegistrationTests
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
             InterceptionResult<int> result, CancellationToken cancellationToken = default)
         {
-            // SQLite takes its write lock at transaction start, so a barrier here would deadlock it.
-            if (eventData.Context is PostgresIdentityDatabase database
+            if (eventData.Context is IdentityDatabase database
                 && database.ChangeTracker.Entries<IdentityUser>().Any(entry => entry.State == EntityState.Added))
             {
                 if (Interlocked.Increment(ref _arrivals) == 2)

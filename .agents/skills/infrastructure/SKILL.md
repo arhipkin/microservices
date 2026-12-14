@@ -27,8 +27,8 @@ For local development, define health checks and dependency readiness. `depends_o
 - Document required ports, volumes, health endpoints and startup order.
 
 ## Database deployment
-- SQLite file path and volume permissions must be explicit for local use.
-- PostgreSQL is the production database; use managed/operated PostgreSQL with backups, restore drills, monitoring and least-privilege accounts.
+- PostgreSQL is the database in every environment. Provision a dedicated test database with readiness checks for local runs and CI.
+- In production, use managed/operated PostgreSQL with backups, restore drills, monitoring and least-privilege accounts.
 - Apply migrations through a controlled release/migration job, not concurrently from every replica.
 - Define backup, restore, retention and disaster-recovery objectives.
 

@@ -21,7 +21,7 @@ public sealed class PostgresMigrationTests
         Assert.Contains("ConnectionStrings__PostgreSql", result.Error);
     }
 
-    [PostgresFact]
+    [Fact]
     public async Task ReleaseCommand_AppliesMigrationsToCleanDatabase_AndIdentityCanRegister()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
@@ -51,7 +51,7 @@ public sealed class PostgresMigrationTests
         Assert.Equal(HttpStatusCode.Created, registration.StatusCode);
     }
 
-    [PostgresFact]
+    [Fact]
     public async Task ReplicaStartingOnEmptyDatabase_DoesNotCreateSchemaObjects()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));

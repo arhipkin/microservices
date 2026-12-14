@@ -7,4 +7,4 @@
 - One microservice per entity.
 - Shared database writes across independently deployed services.
 - Interface-per-class without a substitution or boundary need.
-- Treating SQLite passing tests as proof PostgreSQL correctness.
+- Treating tests with mocked persistence as proof of PostgreSQL behavior.

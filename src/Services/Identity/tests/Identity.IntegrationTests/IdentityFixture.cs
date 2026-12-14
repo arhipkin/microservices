@@ -23,6 +23,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
     public const string TestRedirectUri = "https://client.example/callback";
 
     private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("identity-tests-");
+    private string? _postgres;
     private string? _schema;
     private WebApplication? _app;
 
@@ -39,7 +40,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
         IReadOnlyDictionary<string, string?>? extraConfiguration = null,
         Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null,
-        Action<WebApplicationBuilder>? configureLoopback = null, bool sqliteOnly = false, bool production = false,
+        Action<WebApplicationBuilder>? configureLoopback = null, bool production = false,
         string? sharedPostgres = null)
     {
         var fixture = new IdentityFixture();
@@ -48,7 +49,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
                 lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher,
-                configureLoopback, sqliteOnly, production, sharedPostgres, ct);
+                configureLoopback, production, sharedPostgres, ct);
             return fixture;
         }
         catch
@@ -96,7 +97,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
         string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
         Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher,
-        Action<WebApplicationBuilder>? configureLoopback, bool sqliteOnly, bool production,
+        Action<WebApplicationBuilder>? configureLoopback, bool production,
         string? sharedPostgres, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -122,13 +123,10 @@ internal sealed class IdentityFixture : IAsyncDisposable
             // Keep the production key ring and HTTP pipeline; replace only external mail delivery.
             builder.Services.AddSingleton<IConfirmationPublisher, AcceptingConfirmationPublisher>();
         }
-        bool postgres = sharedPostgres is not null ||
-            (!sqliteOnly && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES")));
         var configuration = new Dictionary<string, string?>
         {
             ["Registration:Enabled"] = enabled.ToString(),
             ["Confirmation:GatewayOrigin"] = "https://gateway.example",
-            ["Database:Provider"] = postgres ? "PostgreSql" : "Sqlite",
             ["DevelopmentMailbox:Directory"] = MailboxDirectory,
             ["Oidc:Issuer"] = "https://gateway.example",
             ["Oidc:Clients:0:ClientId"] = TestClientId,
@@ -179,9 +177,16 @@ internal sealed class IdentityFixture : IAsyncDisposable
         {
             configuration["ConnectionStrings:PostgreSql"] = sharedPostgres;
         }
-        else if (postgres)
+        else
         {
-            var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"))
+            _postgres = Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES");
+            if (string.IsNullOrWhiteSpace(_postgres))
+            {
+                throw new InvalidOperationException(
+                    "Set IDENTITY_TEST_POSTGRES to a test PostgreSQL connection string with permission to create schemas.");
+            }
+
+            var connection = new NpgsqlConnectionStringBuilder(_postgres)
             {
                 Pooling = false,
             };
@@ -193,18 +198,13 @@ internal sealed class IdentityFixture : IAsyncDisposable
             }
             else
             {
-                _schema = $"identity_{Guid.NewGuid():N}";
-                await ExecutePostgresAsync($"CREATE SCHEMA {_schema}", ct);
-                connection.SearchPath = _schema;
+                string schema = $"identity_{Guid.NewGuid():N}";
+                await ExecutePostgresAsync($"CREATE SCHEMA {schema}", ct);
+                _schema = schema;
+                connection.SearchPath = schema;
             }
 
             configuration["ConnectionStrings:PostgreSql"] = connection.ConnectionString;
-        }
-        else
-        {
-            string path = unavailable ? Path.Combine(_directory.FullName, "missing", "identity.db")
-                : Path.Combine(_directory.FullName, "identity.db");
-            configuration["ConnectionStrings:Sqlite"] = $"Data Source={path};Pooling=False";
         }
 
         builder.Configuration.AddInMemoryCollection(configuration);
@@ -221,14 +221,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
         if (interceptor is not null)
         {
-            if (postgres)
-            {
-                builder.Services.ConfigureDbContext<PostgresIdentityDatabase>(options => options.AddInterceptors(interceptor));
-            }
-            else
-            {
-                builder.Services.ConfigureDbContext<SqliteIdentityDatabase>(options => options.AddInterceptors(interceptor));
-            }
+            builder.Services.ConfigureDbContext<PostgresIdentityDatabase>(options => options.AddInterceptors(interceptor));
         }
 
         if (mailbox is not null)
@@ -267,9 +260,9 @@ internal sealed class IdentityFixture : IAsyncDisposable
         }
     }
 
-    private static async Task ExecutePostgresAsync(string sql, CancellationToken ct)
+    private async Task ExecutePostgresAsync(string sql, CancellationToken ct)
     {
-        await using var connection = new NpgsqlConnection(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
+        await using var connection = new NpgsqlConnection(_postgres);
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(ct);

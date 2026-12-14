@@ -13,7 +13,7 @@ namespace Identity.IntegrationTests;
 
 public sealed partial class OidcLoginTests
 {
-    [PostgresFact]
+    [Fact]
     public async Task DataProtectionRotation_PreservesOldCookieAndConfirmationLinkAcrossReplicas()
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
