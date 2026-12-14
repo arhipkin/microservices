@@ -1,4 +1,5 @@
 using Identity.Application.Authentication;
+using Identity.Application.Registration;
 using Identity.Infrastructure.Mail;
 using Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Builder;
@@ -38,7 +39,8 @@ internal sealed class IdentityFixture : IAsyncDisposable
         ISessionRevocationStore? revocationStore = null, string? redisConnectionString = null,
         IReadOnlyDictionary<string, string?>? extraConfiguration = null,
         Action<OpenIddictServerOptions>? configureOidc = null, IPasswordHasher<IdentityUser>? passwordHasher = null,
-        Action<WebApplicationBuilder>? configureLoopback = null, bool sqliteOnly = false)
+        Action<WebApplicationBuilder>? configureLoopback = null, bool sqliteOnly = false, bool production = false,
+        string? sharedPostgres = null)
     {
         var fixture = new IdentityFixture();
         try
@@ -46,7 +48,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
             await fixture.StartAsync(enabled, interceptor, mailbox, unavailable, confirmationLifetime, resendPause,
                 initializeDatabase, authorizationCodeLifetime, sessionLifetime, accessTokenLifetime, failedLoginLimit,
                 lockoutDuration, revocationStore, redisConnectionString, extraConfiguration, configureOidc, passwordHasher,
-                configureLoopback, sqliteOnly, ct);
+                configureLoopback, sqliteOnly, production, sharedPostgres, ct);
             return fixture;
         }
         catch
@@ -94,12 +96,13 @@ internal sealed class IdentityFixture : IAsyncDisposable
         int? failedLoginLimit, TimeSpan? lockoutDuration, ISessionRevocationStore? revocationStore,
         string? redisConnectionString, IReadOnlyDictionary<string, string?>? extraConfiguration,
         Action<OpenIddictServerOptions>? configureOidc, IPasswordHasher<IdentityUser>? passwordHasher,
-        Action<WebApplicationBuilder>? configureLoopback, bool sqliteOnly, CancellationToken ct)
+        Action<WebApplicationBuilder>? configureLoopback, bool sqliteOnly, bool production,
+        string? sharedPostgres, CancellationToken ct)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
             ApplicationName = typeof(Program).Assembly.GetName().Name,
-            EnvironmentName = "Development",
+            EnvironmentName = production ? "Production" : "Development",
         });
         if (configureLoopback is null)
         {
@@ -110,8 +113,17 @@ internal sealed class IdentityFixture : IAsyncDisposable
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             configureLoopback(builder);
         }
-        builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
-        bool postgres = !sqliteOnly && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"));
+        if (!production)
+        {
+            builder.Services.AddDataProtection().UseEphemeralDataProtectionProvider();
+        }
+        else
+        {
+            // Keep the production key ring and HTTP pipeline; replace only external mail delivery.
+            builder.Services.AddSingleton<IConfirmationPublisher, AcceptingConfirmationPublisher>();
+        }
+        bool postgres = sharedPostgres is not null ||
+            (!sqliteOnly && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES")));
         var configuration = new Dictionary<string, string?>
         {
             ["Registration:Enabled"] = enabled.ToString(),
@@ -163,7 +175,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
             configuration["SessionRevocation:RedisConnectionString"] = redisConnectionString;
         }
 
-        if (postgres)
+        if (sharedPostgres is not null)
+        {
+            configuration["ConnectionStrings:PostgreSql"] = sharedPostgres;
+        }
+        else if (postgres)
         {
             var connection = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("IDENTITY_TEST_POSTGRES"))
             {
@@ -229,7 +245,7 @@ internal sealed class IdentityFixture : IAsyncDisposable
         }
 
         _app = Program.BuildApp(builder);
-        if (!unavailable)
+        if (!unavailable && sharedPostgres is null)
         {
             await using AsyncServiceScope scope = CreateScope();
             if (initializeDatabase is not null)
@@ -245,6 +261,10 @@ internal sealed class IdentityFixture : IAsyncDisposable
 
         await _app.StartAsync(ct);
         Client = configureLoopback is null ? _app.GetTestClient() : new HttpClient { BaseAddress = new Uri(_app.Urls.Single()) };
+        if (production && configureLoopback is null)
+        {
+            Client.BaseAddress = new Uri("https://gateway.example");
+        }
     }
 
     private static async Task ExecutePostgresAsync(string sql, CancellationToken ct)
@@ -253,5 +273,11 @@ internal sealed class IdentityFixture : IAsyncDisposable
         await connection.OpenAsync(ct);
         await using var command = new NpgsqlCommand(sql, connection);
         await command.ExecuteNonQueryAsync(ct);
+    }
+
+    private sealed class AcceptingConfirmationPublisher : IConfirmationPublisher
+    {
+        public Task<bool> PublishAsync(ConfirmationMail mail, RequestCorrelation correlation,
+            CancellationToken ct) => Task.FromResult(true);
     }
 }

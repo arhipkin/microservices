@@ -7,4 +7,5 @@ internal sealed class KeyRingOptions
     public string? ApplicationName { get; init; }
     public string? CertificatePath { get; init; }
     public string? CertificatePassword { get; init; }
+    public IReadOnlyList<KeyRingCertificateOptions> DecryptionCertificates { get; init; } = [];
 }
