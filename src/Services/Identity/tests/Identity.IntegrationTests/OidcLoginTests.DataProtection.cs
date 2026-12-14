@@ -136,11 +136,11 @@ public sealed partial class OidcLoginTests
         return xml;
     }
 
-    private static string WriteCertificate(DirectoryInfo secrets, string name)
+    private static string WriteCertificate(DirectoryInfo secrets, string name, int lifetimeDays = 1)
     {
         using var rsa = RSA.Create(2048);
         var request = new CertificateRequest($"CN={name}", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(lifetimeDays));
         string path = Path.Combine(secrets.FullName, name + ".pfx");
         File.WriteAllBytes(path, certificate.Export(X509ContentType.Pkcs12));
         return path;
