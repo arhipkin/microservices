@@ -46,8 +46,8 @@ public static class AuthenticationServiceCollectionExtensions
         ConfigureSessionCookie(services, development);
         IDataProtectionBuilder protection = services.AddDataProtection();
         // The certificate registration APIs take loaded certificates while composing the host.
-        string? keyRingPublicKey = development ? null : ConfigureProductionKeys(protection, config);
-        ConfigureOidc(services, config, development, keyRingPublicKey);
+        HashSet<string> keyRingPublicKeys = development ? [] : ConfigureProductionKeys(protection, config);
+        ConfigureOidc(services, config, development, keyRingPublicKeys);
         return services;
     }
 
@@ -78,7 +78,7 @@ public static class AuthenticationServiceCollectionExtensions
     }
 
     private static void ConfigureOidc(IServiceCollection services, IConfiguration config, bool development,
-        string? keyRingPublicKey)
+        HashSet<string> keyRingPublicKeys)
     {
         services.AddOpenIddict()
             .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<IdentityDatabase>())
@@ -109,8 +109,10 @@ public static class AuthenticationServiceCollectionExtensions
                         certificates.SigningCertificatePassword, "Oidc:SigningCertificatePath");
                     using X509Certificate2 encryption = LoadCertificate(certificates.EncryptionCertificatePath,
                         certificates.EncryptionCertificatePassword, "Oidc:EncryptionCertificatePath");
-                    if (new[] { signing.GetPublicKeyString(), encryption.GetPublicKeyString(), keyRingPublicKey }
-                        .Distinct(StringComparer.Ordinal).Count() != 3)
+                    string signingKey = signing.GetPublicKeyString();
+                    string encryptionKey = encryption.GetPublicKeyString();
+                    if (signingKey == encryptionKey || keyRingPublicKeys.Contains(signingKey) ||
+                        keyRingPublicKeys.Contains(encryptionKey))
                     {
                         throw new InvalidOperationException("Signing, encryption and Data Protection must use separate keys.");
                     }
@@ -143,23 +145,42 @@ public static class AuthenticationServiceCollectionExtensions
         services.AddHostedService<OpenIddictClientSeeder>();
     }
 
-    private static string ConfigureProductionKeys(IDataProtectionBuilder protection, IConfiguration config)
+    private static HashSet<string> ConfigureProductionKeys(IDataProtectionBuilder protection, IConfiguration config)
     {
-        KeyRingOptions options = config.GetSection(KeyRingOptions.SectionName).Get<KeyRingOptions>() ?? new();
+        KeyRingOptions options = config.GetSection(KeyRingOptions.SectionName)
+            .Get<KeyRingOptions>(binder => binder.ErrorOnUnknownConfiguration = true) ?? new();
         string deployment = Require(options.ApplicationName, "DataProtection:ApplicationName");
-        using var certificate = LoadCertificate(options.CertificatePath, options.CertificatePassword,
+        using var certificate = LoadKeyRingCertificate(options.CertificatePath, options.CertificatePassword,
             "DataProtection:CertificatePath");
-        using RSA? privateKey = certificate.GetRSAPrivateKey();
-        if (privateKey is null)
-        {
-            throw new InvalidOperationException("The Data Protection certificate must include an RSA private key.");
-        }
 
         // The element encryptor and its decryption options retain the configured certificate for the process lifetime.
         protection.SetApplicationName(deployment)
             .PersistKeysToDbContext<IdentityDatabase>()
             .ProtectKeysWithCertificate(new X509Certificate2(certificate));
-        return certificate.GetPublicKeyString();
+
+        var publicKeys = new HashSet<string>(StringComparer.Ordinal) { certificate.GetPublicKeyString() };
+        for (int i = 0; i < options.DecryptionCertificates.Count; i++)
+        {
+            KeyRingCertificateOptions entry = options.DecryptionCertificates[i];
+            using var reader = LoadKeyRingCertificate(entry.Path, entry.Password, $"DataProtection:DecryptionCertificates:{i}:Path");
+            protection.UnprotectKeysWithAnyCertificate(new X509Certificate2(reader));
+            publicKeys.Add(reader.GetPublicKeyString());
+        }
+
+        return publicKeys;
+    }
+
+    private static X509Certificate2 LoadKeyRingCertificate(string? path, string? password, string setting)
+    {
+        var certificate = LoadCertificate(path, password, setting);
+        using RSA? privateKey = certificate.GetRSAPrivateKey();
+        if (privateKey is null)
+        {
+            certificate.Dispose();
+            throw new InvalidOperationException($"The certificate configured via {setting} must include an RSA private key.");
+        }
+
+        return certificate;
     }
 
     private static X509Certificate2 LoadCertificate(string? path, string? password, string key) =>
