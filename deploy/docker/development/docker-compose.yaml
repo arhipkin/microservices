@@ -1,0 +1,202 @@
+name: microservices-dev
+
+services:
+  # PostgreSQL 18 uses /var/lib/postgresql as the volume root.
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-microservices}
+      POSTGRES_USER: ${POSTGRES_USER:-devadmin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    command:
+      - postgres
+      - -c
+      - max_connections=50
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=384MB
+      - -c
+      - work_mem=4MB
+      - -c
+      - maintenance_work_mem=64MB
+      - -c
+      - max_wal_size=1GB
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    cpus: 0.50
+    mem_limit: 768m
+    shm_size: 128m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - devnet
+
+  redis:
+    image: redis:8.2.13-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    command:
+      - redis-server
+      - /usr/local/etc/redis/redis.conf
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+    cpus: 0.25
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - devnet
+
+  # Generates a local CA and a broker certificate once. The CA certificate is
+  # persisted in ./.local/redpanda-certs/ca.crt for host-side Kafka clients.
+  redpanda-certs:
+    image: alpine:3.23
+    restart: "no"
+    entrypoint: ["/bin/sh", "/scripts/generate-redpanda-certs.sh"]
+    volumes:
+      - ./.local/redpanda-certs:/certs
+      - ./scripts/generate-redpanda-certs.sh:/scripts/generate-redpanda-certs.sh:ro
+    cpus: 0.10
+    mem_limit: 128m
+    networks:
+      - devnet
+
+  redpanda:
+    # Build a small derived image so its config files are owned by the
+    # non-root "redpanda" user. See redpanda/Dockerfile.
+    image: microservices-dev-redpanda:v26.3.2
+    build:
+      context: ./redpanda
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      redpanda-certs:
+        condition: service_completed_successfully
+    environment:
+      # Created on the first broker initialization; use a SCRAM-SHA-256 superuser.
+      RP_BOOTSTRAP_USER: "superuser:${REDPANDA_ADMIN_PASSWORD:?Set REDPANDA_ADMIN_PASSWORD in .env}:SCRAM-SHA-256"
+      REDPANDA_ADMIN_PASSWORD: ${REDPANDA_ADMIN_PASSWORD:?Set REDPANDA_ADMIN_PASSWORD in .env}
+      # rpk environment used by the healthcheck.
+      RPK_BROKERS: localhost:9092
+      RPK_USER: superuser
+      RPK_PASS: ${REDPANDA_ADMIN_PASSWORD:?Set REDPANDA_ADMIN_PASSWORD in .env}
+      RPK_SASL_MECHANISM: SCRAM-SHA-256
+      RPK_TLS_ENABLED: "true"
+      RPK_TLS_CA: /etc/redpanda/certs/ca.crt
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --default-log-level=info
+    ports:
+      # External TLS/SASL listener for applications running in WSL/Ubuntu.
+      - "127.0.0.1:${REDPANDA_EXTERNAL_PORT:-19092}:9093"
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+      # Certificates are read-only; config files are baked into the derived
+      # image and owned by the redpanda user (avoid bind-mount UID/chown errors).
+      - ./.local/redpanda-certs:/etc/redpanda/certs:ro
+    cpus: 1.00
+    mem_limit: 1536m
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info"]
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 45s
+    networks:
+      - devnet
+
+  redpanda-console:
+    image: docker.io/redpandadata/console:v3.15.0
+    restart: unless-stopped
+    depends_on:
+      redpanda:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - 'printf "%s\\n" "$$CONSOLE_CONFIG_FILE" > /tmp/config.yml; exec /app/console'
+    environment:
+      CONFIG_FILEPATH: /tmp/config.yml
+      CONSOLE_CONFIG_FILE: |
+        kafka:
+          brokers:
+            - "redpanda:9092"
+          sasl:
+            enabled: true
+            mechanism: SCRAM-SHA-256
+            username: "superuser"
+            password: "${REDPANDA_ADMIN_PASSWORD:?Set REDPANDA_ADMIN_PASSWORD in .env}"
+          tls:
+            enabled: true
+            caFilepath: "/etc/redpanda/certs/ca.crt"
+            insecureSkipTlsVerify: false
+        schemaRegistry:
+          enabled: false
+        redpanda:
+          adminApi:
+            enabled: true
+            urls:
+              - "http://redpanda:9644"
+            authentication:
+              impersonateUser: false
+              basic:
+                username: "superuser"
+                password: "${REDPANDA_ADMIN_PASSWORD:?Set REDPANDA_ADMIN_PASSWORD in .env}"
+            tls:
+              enabled: false
+    ports:
+      - "127.0.0.1:${REDPANDA_CONSOLE_PORT:-8181}:8080"
+    volumes:
+      - ./.local/redpanda-certs:/etc/redpanda/certs:ro
+    cpus: 0.25
+    mem_limit: 512m
+    networks:
+      - devnet
+
+  redisinsight:
+    image: redis/redisinsight:3.10.2
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${REDISINSIGHT_PORT:-5540}:5540"
+    volumes:
+      - redisinsight_data:/data
+    cpus: 0.25
+    mem_limit: 512m
+    networks:
+      - devnet
+
+volumes:
+  postgres_data:
+  redis_data:
+  redpanda_data:
+  redisinsight_data:
+
+networks:
+  devnet:
+    driver: bridge

@@ -1,0 +1,12 @@
+# Read by Redpanda only when the cluster is initialized for the first time.
+admin_api_require_auth: true
+superusers:
+  - superuser
+
+# Per-listener authentication is configured in redpanda.yaml.
+# Enable ACL authorization and HTTP Basic Auth for the Admin API.
+kafka_enable_authorization: true
+http_authentication:
+  - BASIC
+
+auto_create_topics_enabled: true

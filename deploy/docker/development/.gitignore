@@ -1,0 +1,9 @@
+# Local development infrastructure secrets
+.env
+.env.*
+
+# Keep environment template in repository
+!.env.example
+
+# Generated local certificates
+.local/
